@@ -42,6 +42,8 @@ When the police lose sight of you, they search in a red circle on the map. After
 - Change almost every setting without leaving the map.
 - Move the window by its title and resize it at its corner.
 
+![Dragging The Vault above Bayside Apartment changes the route from 4.9 km to 3.7 km](docs/images/reorder.jpg)
+
 ### A line in the colours of your stops
 ![A route on the map with each part in the colour of its stop](docs/images/map.jpg)
 
