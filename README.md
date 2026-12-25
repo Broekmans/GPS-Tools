@@ -1,27 +1,30 @@
+![GPS Tools](docs/images/banner.jpg)
+
 # GPS Tools
 
 A better GPS for the PC version of GTA VI, as a plugin for the VISE mod loader. It gives you smoother routes, trips with several stops, saved routes, and a route line you can follow on the road itself.
-
-![A route with seven stops, each part in its own colour](docs/images/route-colours.jpg)
 
 GPS Tools only works on **your own waypoint**. Missions, cutscenes and other scripted events keep the game's own route.
 
 ## What it does
 
 ### Smoother routes
+![The same trip: 7.1 corners on the game's route, 4.0 with GPS Tools](docs/images/compare.jpg)
+
 - Prefers fewer corners and more highway over the quickest route, without big detours.
 - Three ready-made styles: **Balanced**, **Fewest corners** and **Mostly highway**. You can also set the numbers yourself.
 - Goes round the red areas on the map where the police still look for you, once you have lost them.
 - Press **F11** to switch between GPS Tools and the game's own route. A small popup compares corners, distance, highway and time.
 
 ### Trips with several stops
-- Hold **T** and click on the map to add a stop, up to 8. Your old waypoint becomes a stop on the way.
-- Click a stop to remove it. A normal click starts a new route.
+- Click on the map to set your waypoint. Every next click adds a place to your route, up to 8 stops and the end.
+- Click a stop to remove it, or use **Clear route** to start over.
+- Prefer a normal click to start a new route? Turn on **Hold a key to add a stop**. Then only a click with **T** held adds a stop.
 - **Shortest route** puts your stops in the order with the least driving.
 - Stops are ticked off as you pass them, also when you reach a later one first.
 
 ### A route window on the map
-![The route, saved routes and settings in the map window](docs/images/map-window.png)
+![The route, saved routes and settings in the map window](docs/images/window.jpg)
 
 - Shows every stop with its name, icon and distance.
 - Drag a row to change the order, click it to see the place on the map, or click the X to remove it.
@@ -30,19 +33,19 @@ GPS Tools only works on **your own waypoint**. Missions, cutscenes and other scr
 - Move the window by its title and resize it at its corner.
 
 ### A line in the colours of your stops
+![A route on the map with each part in the colour of its stop](docs/images/map.jpg)
+
 Each part of the route has the colour of the stop or map icon it leads to. You can make the line on the map up to four times as thick.
 
-![Route line on the map in the colours of the icons](docs/images/map-overview.jpg)
-
 ### Your route on the road
-Arrows, large arrows, dashes or a solid line lie on the road ahead of you, with an optional glow.
+![A solid green line on the road](docs/images/road.jpg)
 
-![A solid green line on the road](docs/images/road-line.jpg)
+Arrows, large arrows, dashes or a solid line lie on the road ahead of you, with a glow in the same colour that you can turn down or off.
 
 ### Stops on your screen
-A small list shows where you are going, and markers show where the stops are in the world. The minimap can show all your stops too. Each of these can be turned off.
+![The list of stops, the minimap and arrows on the road while driving](docs/images/drive.jpg)
 
-![List of stops and a marker while driving](docs/images/stops-on-screen.jpg)
+A small list shows where you are going, and markers show where the stops are in the world. The minimap can show all your stops too. Each of these can be turned off.
 
 ## What you need
 - The PC version of the game, build **1.0.2.1** (launcher version v3.1.0).
@@ -53,7 +56,7 @@ With another game build the mod checks the game's code first. What it does not r
 
 ## Install
 1. Close the game.
-2. Download `GPS-Tools-1.0.0.zip` from the Releases page.
+2. Download `GPS-Tools-1.0.1.zip` from the Releases page.
 3. Copy the `plugins` and `scripts` folders from the zip into the launcher's version folder, the one that already has a `plugins` and a `scripts` folder.
 4. Start the game, open the map and set a waypoint.
 
@@ -63,10 +66,12 @@ When updating, keep your own `GpsTools.ini` if you want to keep your settings.
 
 | Action | Mouse and keyboard | Controller |
 |---|---|---|
-| New route | Click on the map | Short press of the waypoint button |
-| Add a stop | Hold **T** and click | Hold the waypoint button |
+| Set a waypoint, or add a stop | Click on the map | Press the waypoint button |
 | Remove a stop | Click the stop | Press on the stop |
+| Start over | **Clear route** in the window on the map | Remove the stops one by one |
 | Switch between GPS Tools and the game's route | **F11** | - |
+
+With **Hold a key to add a stop** turned on, a normal click or a short press starts a new route. You add a stop by holding **T** while you click, or by holding the waypoint button.
 
 You can change both keys. The mod refuses keys that the game already uses. The window on the map needs a mouse.
 

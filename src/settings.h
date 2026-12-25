@@ -3,7 +3,7 @@
 // thread, and the tick does the slow work: saving the file and telling the menu about new values.
 #pragma once
 
-struct Config { bool enabled = true, dump = false, trips = false, markers = false, tidy = true, holdKey = true, minimapStops = true, mapList = true, lineColours = true, iconColours = true, inView = true, heat = true, keepEnd = false, dev = false; int switchKey = VK_F11, stopKey = 'T', stopList = 1, arrows = 1, glow = 1, pins = 0, mapLine = 0; float mapListX = -1, mapListY = -1, mapListSize = 100, cornerMetres = 1250, highway = 2, maxDetour = 2.5f, maxStraight = 1.6f; };
+struct Config { bool enabled = true, dump = false, trips = false, markers = false, tidy = true, holdKey = false, minimapStops = true, mapList = true, lineColours = true, iconColours = true, inView = true, heat = true, keepEnd = false, dev = false; int switchKey = VK_F11, stopKey = 'T', stopList = 1, arrows = 1, glow = 3, pins = 0, mapLine = 2; float mapListX = 13.5f, mapListY = 54.3f, mapListSize = 102, cornerMetres = 1250, highway = 2, maxDetour = 2.5f, maxStraight = 1.6f; };
 SRWLOCK g_cfgLock = SRWLOCK_INIT;                 // guards the next five
 Config g_cfg;
 SRWLOCK g_fileLock = SRWLOCK_INIT;               // the ini itself and g_cfgTime; taken before g_cfgLock, never after
@@ -295,7 +295,7 @@ void addMenuPage(const Config& c) {
     bad += 0 != m->addList(id, "Style", "Balanced: fewer corners without big detours. Fewest corners: longer routes. Mostly highway: goes out of its way for highways. Your current route is redrawn. Custom: you changed the numbers below.",
                            kStyleNames, kCustom + 1, g_styleShown, onStyle, nullptr, &g_rowStyle);
     heading("Routes with stops");
-    bad += 0 != m->addToggle(id, "Hold a key to add a stop", "On: a click with the stop key held, or a long press on a controller, adds a stop; a normal one starts a new route. Off: every click adds a stop. Click a stop to remove it.", c.holdKey, onHold, nullptr, &g_rowHold);
+    bad += 0 != m->addToggle(id, "Hold a key to add a stop", "On: a click with the stop key held, or a long press on a controller, adds a stop; a normal one starts a new route. Off: every click adds a stop. Click a stop to remove it. Default off.", c.holdKey, onHold, nullptr, &g_rowHold);
     if (m->size >= sizeof(MenuExt)) {
         bad += 0 != m->addText(id, "Stop key", keyName(c.stopKey).c_str(), &g_rowStopKey);
         bad += 0 != m->addAction(id, "Change the stop key", "Select this, then press the key you want to hold on the map. Esc cancels. Keys that the game uses are refused.", onPickStopKey, nullptr, &row);
@@ -307,9 +307,9 @@ void addMenuPage(const Config& c) {
     bad += 0 != m->addToggle(id, "Shortest route keeps the end", "The Shortest route button in that list puts your stops in the order with the least driving. On: your end stays the end. Off: any stop can become the end. Default off.", c.keepEnd, onKeepEnd, nullptr, &g_rowKeepEnd);
     bad += 0 != m->addToggle(id, "Route line in the stop colours", "On: the line to each stop has the colour of its pin, on the map and the minimap. The part to the end has the colour of its icon, or else the game's. Off: one colour. Default on.", c.lineColours, onLine, nullptr, &g_rowLine);
     bad += 0 != m->addToggle(id, "Line in the colours of the icons", "On: the line to a stop on an icon has the colour of that icon, also to the end of the route, and so have the lists. Other stops keep the colour of their pin. Off: the colour goes by the number of the stop. Default on.", c.iconColours, onTint, nullptr, &g_rowTint);
-    bad += 0 != m->addList(id, "Line thickness on the map", "How thick the line of your route is on the open map. The minimap keeps the game's own. Default Normal.", kWidthNames, 4, c.mapLine, onWidth, nullptr, &g_rowWidth);
+    bad += 0 != m->addList(id, "Line thickness on the map", "How thick the line of your route is on the open map. The minimap keeps the game's own. Default Thicker.", kWidthNames, 4, c.mapLine, onWidth, nullptr, &g_rowWidth);
     bad += 0 != m->addList(id, "Route on the road", "How your route looks on the road ahead, in the colours of its line. Stays away while another mod draws arrows there. Default Arrows.", kRoadNames, 5, c.arrows, onArrows, nullptr, &g_rowArrows);
-    bad += 0 != m->addList(id, "Glow on the road", "Light in the colour of the line around it on the road, best seen at night. Default Slight.", kGlowNames, 4, c.glow, onGlow, nullptr, &g_rowGlow);
+    bad += 0 != m->addList(id, "Glow on the road", "Light in the colour of the line around it on the road, best seen at night. Default Strong.", kGlowNames, 4, c.glow, onGlow, nullptr, &g_rowGlow);
     bad += 0 != m->addToggle(id, "Stop markers while you play", "The stops and the end of your route as pins on the screen, where they are in the world, with the distance to the next one. Hidden while you hold d-pad down: the game shows its own then. Default on.", c.inView, onInView, nullptr, &g_rowInView);
     bad += 0 != m->addList(id, "Size of the stop markers", "How big those pins and the distance under the next one are. Default Small.", kPinNames, 3, c.pins, onPins, nullptr, &g_rowPins);
     heading("Map markers");

@@ -908,7 +908,7 @@ int main(int argc, char** argv) {
             FILE* f = fopen(ini.c_str(), "wb"); fputs("[GpsTools]\r\nEnabled=0\r\nCornerCost=5000\r\nCornerMetres = 750 ; mine\r\n", f); fclose(f); ticks(1200);
             CHECK(on.v == 0 && corner.v == 750 && highway.v == 2 && detour.v == 2.5f); puts("  edits in the file show up in the menu");
             press(reset, 0); ticks(700); CHECK(on.v == 1 && corner.v == 1250 && highway.v == 2 && detour.v == 2.5f); now = slurp(ini); CHECK(now.find("Enabled=1") != now.npos && now.find("MaxDetour=2.5") != now.npos); same_("defaults restored", false);
-            DeleteFileA(ini.c_str()); press(corner, 4000); ticks(700); CHECK(slurp(ini).find("CornerMetres=4000") != std::string::npos); puts("  a missing file is made again"); press(corner, 1250);
+            DeleteFileA(ini.c_str()); press(corner, 4000); ticks(700); CHECK(slurp(ini).find("CornerMetres=4000") != std::string::npos); puts("  a missing file is made again"); printf("NEW FILE\n%s\nEND FILE\n", slurp(ini).c_str()); press(corner, 1250);
         } else {
             FILE* f = fopen(ini.c_str(), "wb"); fputs("Enabled=1\r\nCornerMetres=4000\r\n", f); fclose(f); ticks(1200);
             struct Ext { uint32_t size; uint16_t a, b; void* fn[14]; }* e = reinterpret_cast<Ext* (*)()>(GetProcAddress(menu, "vise_menu_get_ext_v1"))();
