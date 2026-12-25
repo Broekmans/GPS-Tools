@@ -1,6 +1,8 @@
 // Red wanted areas. When the player loses the police, the game keeps "heat" in the area for a while and draws it red on the map. It writes that
 // down as crimes in a record per character: each crime has a kind, a faction, an end on the game's clock, and a circle or a few outlines.
 // Read once a second under the game's own lock and never written; the route search charges extra for every metre of road inside.
+// While the player has stars and is out of sight, the police search in a circle instead. The game keeps that one for its map in a fixed place;
+// the police incident it belongs to has a flag that says whether they are searching. The game leaves both behind after a chase, with phase 0.
 // Included by plugin.cpp only, after the road network.
 #pragma once
 
@@ -14,15 +16,23 @@ const HeatCode kHeatCode[] = {                    // the game's own code for the
     {kClockNow, 16, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xCE, 0xE8, 0x22, 0, 0, 0, 0x48, 0x83}}, {kLock, 16, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0x69, 0x1C, 0x48}},
     {kUnlock, 10, {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8}}};
 
+constexpr uint32_t kIncidents = 0xA02CEB8, kSearchCircle = 0x74F6A40;      // the circle: x, y, z, nothing, radius
+constexpr uint32_t kIncidentCentre = 0x2AD0, kIncidentState = 0x2B58, kIncidentPhase = 0xB22C, kIncidentFlags = 0xB26C, kSearching = 0x80000000;
+const HeatCode kSearchCode[] = {                  // walks the incidents; clears the circle; uses an incident's flag and centre; its phase, for how long a search has lasted
+    {0x6CD23A, 11, {0x48, 0x8B, 0x1D, 0x77, 0xFC, 0x95, 0x09, 0x83, 0x7B, 0x0C, 0}}, {0x59F224E, 10, {0xC7, 0x05, 0xF8, 0x47, 0xB0, 0x01, 0, 0, 0, 0}}, {0x59F2258, 8, {0xC5, 0xF8, 0x29, 0x05, 0xE0, 0x47, 0xB0, 0x01}},
+    {0x2F4E697, 6, {0x8A, 0x96, 0x6F, 0xB2, 0, 0}}, {0x2F4E6A2, 8, {0xC5, 0xF8, 0x28, 0x86, 0xD0, 0x2A, 0, 0}}, {0x2F4DF44, 7, {0x83, 0xB9, 0x2C, 0xB2, 0, 0, 1}}};
+
 constexpr float kHeatCost = 250;                  // for a metre inside, in the game's units: 23 metres through town. On the real map this goes round wherever that is possible within the limits
 constexpr float kHeatRoom = 2.5f;                 // and how much longer a route may get for every metre of it on the game's own route
 SRWLOCK g_heatLock = SRWLOCK_INIT; std::vector<HeatArea> g_heat; unsigned g_heatVersion = 0;      // written by the tick, read by the search
 struct { std::atomic<unsigned> version{0}; std::atomic<bool> mattered{false}; } g_heatUsed;       // by the last route: which areas, and whether they may have changed it
-std::atomic<bool> g_heatRedraw{false}; bool g_heatWorks;
+std::atomic<bool> g_heatRedraw{false}; bool g_heatWorks, g_searchWorks;
 
 void heatInit() {
     g_heatWorks = true; for (const HeatCode& c : kHeatCode) g_heatWorks &= !memcmp(g_base + c.at, c.code, c.n);
     if (!g_heatWorks) hostLog(3, "GpsTools: the game keeps its wanted areas differently (or another mod changed that), routes do not avoid them");
+    g_searchWorks = true; for (const HeatCode& c : kSearchCode) g_searchWorks &= !memcmp(g_base + c.at, c.code, c.n);
+    if (!g_searchWorks) hostLog(3, "GpsTools: the game keeps the circle where the police search differently (or another mod changed that), routes do not avoid it");
 }
 
 // The game's hash table: groups of 16 entries, first a byte for each (negative: empty), then the entries of 16 bytes, a number and a pointer.
@@ -65,6 +75,19 @@ std::vector<HeatArea> readHeat() {
     reinterpret_cast<void (*)(void*)>(g_base + kUnlock)(g_base + kRecordLock); return out;
 }
 
+// The circle where the police search now, for a player with stars who is out of sight.
+bool readSearch(HeatArea& a) {
+    const uint8_t* all = at<const uint8_t*>(g_base, kIncidents); if (!all) return false; const float* c = reinterpret_cast<const float*>(g_base + kSearchCircle);
+    const uint8_t *items = at<const uint8_t*>(all, 0), *use = at<const uint8_t*>(all, 0x28); const uint32_t size = at<uint32_t>(all, 8), n = at<uint32_t>(all, 0xC), mask = at<uint32_t>(all, 0x30);
+    if (!items || !use || size < kIncidentFlags + 4 || n > 0x1FFFF || !(std::fabs(c[0]) < 30000 && std::fabs(c[1]) < 30000 && c[4] > 1 && c[4] < 10000)) return false;
+    for (uint32_t i = 0; i < n; i++) {
+        if (~at<uint32_t>(use, size_t(i) * 4) & mask) continue; const uint8_t* p = items + size_t(i) * size;
+        if (at<uint32_t>(p, kIncidentState) != 1 || !at<uint32_t>(p, kIncidentPhase) || !(at<uint32_t>(p, kIncidentFlags) & kSearching) || !(std::hypot(at<float>(p, kIncidentCentre) - c[0], at<float>(p, kIncidentCentre + 4) - c[1]) < 1)) continue;
+        a = HeatArea{}; a.x = c[0]; a.y = c[1]; a.r = c[4]; for (int k = 0; k < 2; k++) { a.low[k] = c[k] - a.r; a.high[k] = c[k] + a.r; } return true;
+    }
+    return false;
+}
+
 // For every route anew: the game ties the start and end of each request into the roads around them.
 void heatRoads(bool on) {
     std::vector<HeatArea> areas; AcquireSRWLockShared(&g_heatLock); g_heatUsed.version = g_heatVersion; if (on) areas = g_heat; ReleaseSRWLockShared(&g_heatLock);
@@ -78,17 +101,19 @@ bool heatNear(const Route& a, const Route& b) {
     bool near_ = false; AcquireSRWLockShared(&g_heatLock); for (const HeatArea& h : g_heat) near_ |= h.low[0] < high[0] + 300 && h.high[0] > low[0] - 300 && h.low[1] < high[1] + 300 && h.high[1] > low[1] - 300; ReleaseSRWLockShared(&g_heatLock); return near_;
 }
 
-// Once a second. A new or vanished area draws the route again if that can change it, after a chase and not over and over.
+// Once a second. A new or vanished area draws the route again if that can change it, but not while the police see the player and not over and over.
 void heatTick() {
-    static uint64_t next, changed, drawn; const uint64_t now = GetTickCount64(); if (!g_heatWorks || now < next) return; next = now + 1000;
+    static uint64_t next, changed, drawn; const uint64_t now = GetTickCount64(); if ((!g_heatWorks && !g_searchWorks) || now < next) return; next = now + 1000;
     AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.heat && g_cfg.enabled; ReleaseSRWLockShared(&g_cfgLock);
-    std::vector<HeatArea> is = on ? readHeat() : std::vector<HeatArea>();
+    AcquireSRWLockShared(&g_playerLock); const int stars = g_player.n ? g_player.wanted : 0; ReleaseSRWLockShared(&g_playerLock);
+    std::vector<HeatArea> is = on && g_heatWorks ? readHeat() : std::vector<HeatArea>(); HeatArea circle{}; const bool search = on && g_searchWorks && stars > 0 && readSearch(circle);
+    static bool was_; if (search != was_) { was_ = search; if (search) say("GpsTools: the police search within %.0f m of %.0f, %.0f", circle.r, circle.x, circle.y); else say("GpsTools: the police search no longer"); }
+    if (search) is.push_back(circle);
     if (!(is == g_heat)) {
         const size_t was = g_heat.size(), n = is.size(); AcquireSRWLockExclusive(&g_heatLock); g_heat.swap(is); g_heatVersion++; ReleaseSRWLockExclusive(&g_heatLock); changed = now;
         if (n != was) { if (n) { float x = 0, y = 0; for (const HeatArea& a : g_heat) { x = (a.low[0] + a.high[0]) / 2; y = (a.low[1] + a.high[1]) / 2; } say("GpsTools: %zu wanted area%s, the last one around %.0f, %.0f", n, n == 1 ? "" : "s", x, y); } else say("GpsTools: no wanted areas"); }
     }
-    AcquireSRWLockShared(&g_playerLock); const int stars = g_player.n ? g_player.wanted : 0; ReleaseSRWLockShared(&g_playerLock);
-    if (!on || !changed || stars > 0 || now - changed < 2000 || (drawn && now - drawn < 20000) || g_step) return;
+    if (!on || !changed || (stars > 0 && !search) || now - changed < 2000 || (drawn && now - drawn < 20000) || g_step) return;
     changed = 0; if (g_heatUsed.version == g_heatVersion) return;                               // the last route knew them already
     const uint8_t* m = at<const uint8_t*>(g_base, kGpsManager); const uint8_t* slot = m ? at<const uint8_t*>(m, 0x30) : nullptr; if (!slot || slot[kSlotType] != 4) return;
     bool matters = g_heatUsed.mattered; const uint32_t n = at<uint32_t>(slot, kRouteCount); float inside = 0; if (n < 2 || n > kMostRoutePoints) return;

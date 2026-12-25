@@ -23,7 +23,7 @@ const Setting kSettingRows[kSettings] = {
     {"Glow on the road", "Light around it in the colour of the line, best seen at night.", 'c'},
     {"Detour via map markers", "The route goes past your map markers first. Not used while it has stops.", 't'},
     {"Remove markers after use", "A marker of your route disappears once you have passed it.", 't'},
-    {"Avoid red wanted areas", "After you lose the police, the route goes round where they still look for you.", 't'},
+    {"Avoid red wanted areas", "The route goes round where the police look for you, during a chase and after it.", 't'},
     {"Stop markers while you play", "Your stops as pins on the screen, with the distance to the next one.", 't'},
     {"Stop marker size", "How big those pins and the distance are.", 'c'},
     {"Thickness on the map", "How thick your route line is on the open map. The minimap stays as it is.", 'c'},

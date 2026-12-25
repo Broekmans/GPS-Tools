@@ -31,7 +31,7 @@ GPS Tools only works on **your own waypoint**. Missions, cutscenes and other scr
 ### Around the police
 ![The route goes round the red wanted area: 784 m inside it on the game's route, 0 m with GPS Tools](docs/images/wanted.jpg)
 
-Once you have lost the police, they keep looking for you in the red area on the map for a while. Your route goes round it wherever it can. You can turn this off in the settings: **Avoid red wanted areas**.
+When the police lose sight of you, they search in a red circle on the map. After the chase they keep looking for you in a red area for a while. Your route goes round both wherever it can. You can turn this off in the settings: **Avoid red wanted areas**.
 
 ### A route window on the map
 ![The route, saved routes and settings in the map window](docs/images/window.jpg)
@@ -66,7 +66,7 @@ With another game build the mod checks the game's code first. What it does not r
 
 ## Install
 1. Close the game.
-2. Download `GPS-Tools-1.0.1.zip` from the Releases page.
+2. Download `GPS-Tools-1.0.2.zip` from the Releases page.
 3. Copy the `plugins` and `scripts` folders from the zip into the launcher's version folder, the one that already has a `plugins` and a `scripts` folder.
 4. Start the game, open the map and set a waypoint.
 

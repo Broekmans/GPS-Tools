@@ -700,7 +700,7 @@ extern "C" __declspec(dllexport) int vise_plugin_init(const Host* host, PluginIn
     if (!host || !info) return 1;
     if (host->size < 0x68 || host->major != 1 || host->minor < 5) return 2;
     g_host = host; g_listStop = false;
-    *info = {sizeof(PluginInfo), 1, 5, {"GpsTools", 8}, {"1.0.1", 5}, {"local", 5}};
+    *info = {sizeof(PluginInfo), 1, 5, {"GpsTools", 8}, {"1.0.2", 5}, {"local", 5}};
     ImageInfo img{}; img.size = sizeof img;
     if (!host->imageInfo || host->imageInfo(host->ctx, &img) || !img.base) return 3;
     g_base = reinterpret_cast<uint8_t*>(img.base);
@@ -719,7 +719,7 @@ extern "C" __declspec(dllexport) int vise_plugin_init(const Host* host, PluginIn
     { const Str event{"gps_tools:player", 16}; static uint64_t handle;
       if (host->size < sizeof(Host) || !host->listen || host->listen(host->ctx, &event, onPlayer, nullptr, &handle)) hostLog(3, "GpsTools: cannot follow the player, drives are not measured"); }
     uint64_t h; if (host->onTick) host->onTick(host->ctx, onTick, nullptr, &h);
-    hostLog(2, "GpsTools 1.0.1: ready");
+    hostLog(2, "GpsTools 1.0.2: ready");
     return 0;
 }
 extern "C" __declspec(dllexport) void vise_plugin_shutdown() {

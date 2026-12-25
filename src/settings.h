@@ -316,7 +316,7 @@ void addMenuPage(const Config& c) {
     bad += 0 != m->addToggle(id, "Detour via map markers", "Place a marker on the map and the route to your waypoint goes past it first. Up to 3 markers, in the best order. Not used while your route has stops. Default off.", c.markers, onMarkers, nullptr, &g_rowMarkers);
     bad += 0 != m->addToggle(id, "Remove markers after use", "On: a marker of your route disappears once you have passed it. Delete the route and all your markers go with it. Off: all markers stay.", c.tidy, onTidy, nullptr, &g_rowTidy);
     heading("Wanted areas");
-    bad += 0 != m->addToggle(id, "Avoid red wanted areas", "On: after you lose the police, your route goes round the red areas on the map where they still look for you. If you, a stop or your end is inside one, the route takes the shortest way through. Default on.", c.heat, onHeat, nullptr, &g_rowHeat);
+    bad += 0 != m->addToggle(id, "Avoid red wanted areas", "On: your route goes round the red areas on the map where the police look for you, during a chase and after it. If you, a stop or your end is inside one, the route takes the shortest way through. Default on.", c.heat, onHeat, nullptr, &g_rowHeat);
     heading("Fine-tuning, for the next route");
     bad += 0 != m->addInt(id, "Extra metres per corner", "How far you will drive extra through town to avoid one corner. Lower gives shorter routes, higher gives fewer corners. Default 1250.",
                           int(c.cornerMetres), 0, 5000, 250, onCorner, nullptr, &g_rowCorner);
