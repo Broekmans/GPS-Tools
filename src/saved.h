@@ -52,7 +52,7 @@ uint32_t iconAt(const SavedPlace& at3) {          // the game's own icon at a pl
     return best;
 }
 // Puts a saved route on the map in place of the one that is there, as if the player had clicked it.
-bool loadRoute(const SavedRoute& r) {
+bool loadRoute(const SavedRoute& r, const char* what = nullptr) {
     uint8_t* waypoint = at<uint8_t*>(g_base, kMarkerLists); if (r.places.empty() || !g_stopsWork || !waypoint || !stopsShown()) return false;
     clearStops(); AcquireSRWLockExclusive(&g_markLock); g_passed.clear(); g_left.clear(); g_closest.clear(); g_used.clear(); ReleaseSRWLockExclusive(&g_markLock);
     const SavedPlace end = r.places.back(); const uint32_t last = end.icon ? iconAt(end) : 0; std::vector<Marker> v; int pins = 0;
@@ -67,6 +67,6 @@ bool loadRoute(const SavedRoute& r) {
     g_stopsMade++; g_stopsRoute = !v.empty(); g_endIcon = 0; const float to[3] = {end.x, end.y, end.z};
     if (last) { if (at<void*>(waypoint, 8)) reinterpret_cast<void (*)(void*, uint32_t)>(g_base + kClearWaypoint)(waypoint, 0); if (putOnIcon(last, to)) g_endIcon = last; }
     if (!g_endIcon) reinterpret_cast<void (*)(void*, const float*, float, void*)>(g_base + kSetWaypoint)(waypoint, to, to[2], nullptr);
-    markersSeen(); say("GpsTools: saved route \"%s\" loaded, %zu stop%s, the route ends at %.0f, %.0f%s", r.name.c_str(), v.size(), v.size() == 1 ? "" : "s", end.x, end.y, pins || (end.icon && !last) ? "; an icon is gone from the map, a pin instead" : "");
+    markersSeen(); say("GpsTools: %s, %zu stop%s, the route ends at %.0f, %.0f%s", what ? what : ("saved route \"" + r.name + "\" loaded").c_str(), v.size(), v.size() == 1 ? "" : "s", end.x, end.y, pins || (end.icon && !last) ? "; an icon is gone from the map, a pin instead" : "");
     return true;
 }

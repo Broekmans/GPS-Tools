@@ -79,13 +79,13 @@ using LineDraw = void (*)(const uint8_t*, void*, void*, void*, float, bool);
 LineDraw g_lineDraw;
 void drawHook(const uint8_t* lines, void* a, void* b, void* c, float f, bool g) {
     LineParts p; const uint8_t* real = at<const uint8_t*>(lines, 0x20);
-    AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.lineColours && g_cfg.enabled; const float thick = g_cfg.enabled && g_cfg.mapLine > 0 && mapOpen() ? kMapThick[g_cfg.mapLine & 3] : 1; ReleaseSRWLockShared(&g_cfgLock);
-    if ((on || thick > 1) && real && at<uint16_t>(lines, 0x28) == 4 && real[0xA4] == 1) {
+    AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.lineColours && g_cfg.enabled; const int outline = g_cfg.enabled && mapOpen() ? g_cfg.outline & 3 : 0; const float thick = g_cfg.enabled && g_cfg.mapLine > 0 && mapOpen() ? kMapThick[g_cfg.mapLine & 3] : 1; ReleaseSRWLockShared(&g_cfgLock);
+    if ((on || outline || thick > 1) && real && at<uint16_t>(lines, 0x28) == 4 && real[0xA4] == 1) {
         const uint32_t n = at<uint32_t>(real, 0x70); const float length = at<float>(real, 0x38);
         AcquireSRWLockShared(&g_lineLock); for (unsigned k = 0; k < 4; k++) { const LineParts& q = g_lineParts[(g_linePartsNext + 3 - k) % 4]; if (q.n && q.points == n && q.length == length) { p = q; break; } } ReleaseSRWLockShared(&g_lineLock);
     }
     if (p.n && !on) { p.n = 1; p.part[0] = {0, p.points, 0, 0}; }                 // only thicker
-    if (p.n < 1 || (thick == 1 && p.n == 1 && !tintOf(p.part[0].handle, p.part[0].n))) { g_lineDraw(lines, a, b, c, f, g); return; }
+    if (p.n < 1 || (thick == 1 && !outline && p.n == 1 && !tintOf(p.part[0].handle, p.part[0].n))) { g_lineDraw(lines, a, b, c, f, g); return; }
     alignas(16) uint8_t copy[kLinesSize + 8], line[4 * kLineSize]; memcpy(copy, lines, kLinesSize); const void* mine = line; memcpy(copy + 0x20, &mine, 8);
     auto put = [&](uint32_t where, uint32_t v) { memcpy(line + where, &v, 4); };
     for (int k = 0; k < p.n; k++) {
@@ -95,5 +95,9 @@ void drawHook(const uint8_t* lines, void* a, void* b, void* c, float f, bool g) 
         if (const uint32_t tint = !on ? 0 : tintOf(q.handle, q.n)) { float colour[4], edge[4]; for (int b = 0; b < 4; b++) colour[b] = float(tint >> (8 * b) & 0xFF) / 255; lineEdge(colour, p.saturation, p.value, edge); memcpy(line, colour, 12); memcpy(line + 0x10, edge, 12); }
         if (!last) for (int i = 1; i < 4; i++) line[i * kLineSize + 0xA4] = 0;      // the other routes once, above ours as always
         g_lineDraw(copy, a, b, c, f, g);
+    }
+    if (outline) {                                // the whole line once more, dark and a little wider. Last: the game does not draw over what is there already, so of this only the edge is seen
+        memcpy(line, real, sizeof line); float half; memcpy(&half, line + kLineHalf, 4); const float dark[3] = {0.05f, 0.06f, 0.09f}; static const float wider[4][2] = {{0, 0}, {1, 0.05f}, {2, 0.1f}, {3.5f, 0.15f}};
+        if (half > 0.01f && half < 1000) { half *= thick; half += wider[outline][0] + half * wider[outline][1]; memcpy(line + kLineHalf, &half, 4); memcpy(line, dark, 12); memcpy(line + 0x10, dark, 12); for (int i = 1; i < 4; i++) line[i * kLineSize + 0xA4] = 0; g_lineDraw(copy, a, b, c, f, g); }
     }
 }

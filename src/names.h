@@ -13,7 +13,9 @@ constexpr float kStreetNear = 120;                // metres
 const uint8_t kFindTextCode[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x78}, kFindTextRest[17] = {0xC5, 0xF9, 0x7F, 0x74, 0x24, 0x60, 0x4C, 0x89, 0xCE, 0x44, 0x89, 0xC5, 0x89, 0xD3, 0x48, 0x89, 0xCF},
     kLockTextCode[8] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53},
     kUnlockTextCode[8] = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A}, kIsTextCode[8] = {0x48, 0x8B, 0x41, 0x08, 0xC5, 0xF8, 0x57, 0xC0};
-bool g_names;                                     // the functions above are what they should be
+constexpr uint32_t kTextTables = 0xAB44480, kTextCount = 0xAB4449C, kTextOrder = 0xAB444A0, kInTable = 0x3758400, kTablesCode = 0x37581AD;      // tables by number; how many are in use; in which order, the number in the upper half; entry*(parts, their list, number)
+const uint8_t kInTableCode[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x8B, 0x2D}, kTablesCodeIs[24] = {0x8B, 0x0D, 0xE9, 0xC2, 0x3E, 0x07, 0x8B, 0x6C, 0x24, 0x2C, 0x4C, 0x8B, 0x25, 0xE2, 0xC2, 0x3E, 0x07, 0x4C, 0x8B, 0x35, 0xBB, 0xC2, 0x3E, 0x07};
+bool g_names, g_textTables;                       // the functions above are what they should be; and the list of the tables, for inGameTexts
 // The box the game shows for an icon: a table from the icon's name number to a record with the box's title. For shops the two are the same,
 // for strangers and missions only the record has a text: "The Unknown Stuntman".
 constexpr uint32_t kTitleGroups = 0xA922C18, kTitles = 0xA922C20, kTitleCode = 0x2B30056, kTitleStep = 0x2B300EA;      // how many groups, a power of two; the groups: 16 bytes that say what is in a place, 16 places of {number, -, record}
@@ -30,9 +32,24 @@ void namesInit() {
     g_names = (hooked || !memcmp(find, kFindTextCode, 16)) && !memcmp(find + 16, kFindTextRest, 17) && !memcmp(g_base + kLockText, kLockTextCode, 8) && !memcmp(g_base + kUnlockText, kUnlockTextCode, 8) && !memcmp(g_base + kIsText, kIsTextCode, 8);
     g_titles = !memcmp(g_base + kTitleCode, kTitleCodeIs, sizeof kTitleCodeIs) && !memcmp(g_base + kTitleStep, kTitleStepIs, sizeof kTitleStepIs);
     g_progress = !memcmp(g_base + kProgressCode, kProgressCodeIs, sizeof kProgressCodeIs) && !memcmp(g_base + kProgressStep, kProgressStepIs, sizeof kProgressStepIs) && !memcmp(g_base + kProgressPlace, kProgressPlaceIs, sizeof kProgressPlaceIs);
+    g_textTables = !memcmp(g_base + kInTable, kInTableCode, sizeof kInTableCode) && !memcmp(g_base + kTablesCode, kTablesCodeIs, sizeof kTablesCodeIs); if (!g_textTables) say("GpsTools: the game keeps its tables of texts differently, the finder shows no unknown kinds of places of other mods");
     if (g_names && !(g_titles && g_progress)) say("GpsTools: the game keeps the titles of its icons differently, some stops get another name");
 }
 
+// Whether a text is in the game's own files, of which it has a list of tables in memory. The ones mods add are not in there, wherever they keep them. 1 yes, 0 no, -1 not known.
+int inGameTexts(uint32_t number) {
+    if (!g_textTables || !g_names || !number) return -1;
+    int found = -1; reinterpret_cast<void (*)(void*)>(g_base + kLockText)(g_base + kTextLock);
+    const uint32_t n = at<uint32_t>(g_base, kTextCount); const uint64_t* order = at<const uint64_t*>(g_base, kTextOrder); const uint8_t* const* tables = at<const uint8_t* const*>(g_base, kTextTables);
+    if (n && n < 4096 && order && tables) {
+        found = 0;
+        for (uint32_t i = n; i-- > 0 && !found;) {
+            uint64_t which = 0; const uint8_t* table = nullptr; uint32_t parts = 0; void* list = nullptr; if (!peek(order + i, &which, 8) || !peek(tables + (which >> 32), &table, 8) || !table || !peek(table + 4, &parts, 4) || !peek(table + 8, &list, 8)) { found = -1; break; }
+            if (parts && list && reinterpret_cast<const void* (*)(uint32_t, void*, uint32_t)>(g_base + kInTable)(parts, list, number)) found = 1;
+        }
+    }
+    reinterpret_cast<void (*)(void*)>(g_base + kUnlockText)(g_base + kTextLock); return found;
+}
 std::string gameText(uint32_t number) {           // empty when there is none
     if (!g_names || !number) return {};
     std::string s; char t[96] = {}; uint64_t handle = 0xFFFFFFFF00000000;

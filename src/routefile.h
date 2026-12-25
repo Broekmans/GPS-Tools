@@ -5,6 +5,7 @@
 // The places in driving order, the last one is the end. icon: on an icon of the game's own map. No game in here, so test/test_router.cpp can use it.
 #pragma once
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -32,6 +33,11 @@ inline std::string routesText(const std::vector<SavedRoute>& all) {
     std::string t = "# Routes saved with GPS Tools. A route has a name and its places in driving order: x, y, height. The last place is the end.\r\n# You can change the names here. Deleting this file deletes the saved routes.\r\n";
     for (const SavedRoute& r : all) { t += "\r\nroute: " + r.name + "\r\n"; char p[96]; for (const SavedPlace& q : r.places) { snprintf(p, sizeof p, "%.2f, %.2f, %.2f%s\r\n", q.x, q.y, q.z, q.icon ? ", icon" : ""); t += p; } }
     return t;
+}
+inline std::string cleanName(std::string t, size_t most) {      // fit for the file and for a message to the script: one line, no quotes
+    std::string o; for (char c : t) if (uint8_t(c) >= 32 && c != '"' && c != '\\' && c != '|') o += c;
+    if (o.size() > most) { o.resize(most); while (!o.empty() && (uint8_t(o.back()) & 0xC0) == 0x80) o.pop_back(); if (!o.empty() && uint8_t(o.back()) >= 0xC0) o.pop_back(); }
+    while (!o.empty() && o.back() == ' ') o.pop_back(); const size_t from = o.find_first_not_of(' '); return from == std::string::npos ? "" : o.substr(from);
 }
 inline bool sameRoute(const SavedRoute& a, const SavedRoute& b) {
     if (a.places.size() != b.places.size()) return false;

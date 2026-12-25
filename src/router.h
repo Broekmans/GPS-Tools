@@ -365,7 +365,7 @@ public:
 
     // Metres by road from every place to every other one, a place being the nearest road a car can use. Huge where no road leads. Turning
     // round at a place is fine, as the routes past stops do, and so is leaving a small road.
-    static std::vector<std::vector<float>> roadLengths(World& w, const std::vector<Dir>& places) {
+    static std::vector<std::vector<float>> roadLengths(World& w, const std::vector<Dir>& places, size_t from = SIZE_MAX) {      // from: only of the first so many
         struct Arc { uint32_t to; float length; }; const size_t n = places.size(); const uint32_t count = w.junctionCount;
         std::vector<uint32_t> first(count + 1, 0); std::vector<Arc> arcs; std::vector<std::pair<uint32_t, Arc>> all; all.reserve(w.edgeCount);
         for (uint32_t j = 0; j < count; j++) {            // an edge from j to t says whether one can drive from t to j
@@ -382,7 +382,7 @@ public:
             for (int k = 0; k < 2; k++) { const Junction& j = w.junctions[e[k]]; ends[p].push_back({e[k], std::hypot(j.x - places[p].x, j.y - places[p].y), joined(e[1 - k], e[k]), joined(e[k], e[1 - k])}); }
         }
         std::vector<std::vector<float>> d(n, std::vector<float>(n, 1e6f)); std::vector<float> best;      // no road: 1000 km, small enough for a float to keep the metres of the others
-        for (size_t p = 0; p < n; p++) {
+        for (size_t p = 0; p < n && p < from; p++) {
             best.assign(count, 1e9f); std::vector<std::pair<float, uint32_t>> heap; auto later = [](const std::pair<float, uint32_t>& a, const std::pair<float, uint32_t>& b) { return a.first > b.first; };
             auto reach = [&](uint32_t j, float l) { if (l < best[j]) { best[j] = l; heap.push_back({l, j}); std::push_heap(heap.begin(), heap.end(), later); } };
             for (const End& e : ends[p]) if (e.out) reach(e.junction, e.length);

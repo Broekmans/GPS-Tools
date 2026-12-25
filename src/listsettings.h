@@ -27,7 +27,8 @@ const Setting kSettingRows[kSettings] = {
     {"Stop markers while you play", "Your stops as pins on the screen, with the distance to the next one.", 't'},
     {"Stop marker size", "How big those pins and the distance are.", 'c'},
     {"Thickness on the map", "How thick your route line is on the open map. The minimap stays as it is.", 'c'},
-    {"Dev mode", "On: writes what you do with the mod to vise.log, only on your PC. Off: nothing is written down.", 't'}};
+    {"Dev mode", "On: writes what you do with the mod to vise.log, only on your PC. Off: nothing is written down.", 't'},
+    {"Outline on the map", "A dark edge around your route line on the open map, so it stands out.", 'c'}};
 const char* const kListShort[] = {"Off", "Always", "After the map"};
 
 bool settingOn(int i, const Config& c) {
@@ -36,7 +37,7 @@ bool settingOn(int i, const Config& c) {
     return false;
 }
 std::string settingText(int i, const Config& c) {
-    char t[32] = ""; switch (i) { case kSetStyle: return kStyleNames[styleOf(c)]; case kSetList: return kListShort[c.stopList]; case kSetArrows: return kRoadNames[c.arrows]; case kSetGlow: return kGlowNames[c.glow]; case kSetPins: return kPinNames[c.pins]; case kSetWidth: return kWidthNames[c.mapLine]; case kSetStopKey: return keyName(c.stopKey); case kSetSwitchKey: return keyName(c.switchKey);
+    char t[32] = ""; switch (i) { case kSetStyle: return kStyleNames[styleOf(c)]; case kSetList: return kListShort[c.stopList]; case kSetArrows: return kRoadNames[c.arrows]; case kSetGlow: return kGlowNames[c.glow]; case kSetPins: return kPinNames[c.pins]; case kSetWidth: return kWidthNames[c.mapLine]; case kSetOutline: return kOutlineNames[c.outline]; case kSetStopKey: return keyName(c.stopKey); case kSetSwitchKey: return keyName(c.switchKey);
         case kSetCorner: snprintf(t, sizeof t, "%.0f m", c.cornerMetres); break; case kSetHighway: snprintf(t, sizeof t, "%g", c.highway); break;
         case kSetDetour: snprintf(t, sizeof t, "%g x", c.maxDetour); break; case kSetStraight: snprintf(t, sizeof t, "%g x", c.maxStraight); }
     return t;
@@ -51,7 +52,7 @@ void stepSetting(int i, int by) {                 // by: -1 or 1; a switch only 
     else if (i == kSetStopKey || i == kSetSwitchKey) { g_pickInList = GetTickCount64(); (i == kSetStopKey ? onPickStopKey : onPickKey)(nullptr); return; }
     else change([&](Config& n) {
         switch (i) { case kSetOn: n.enabled = !n.enabled; break; case kSetHold: n.holdKey = !n.holdKey; break; case kSetMini: n.minimapStops = !n.minimapStops; break; case kSetKeepEnd: n.keepEnd = !n.keepEnd; break;
-            case kSetLine: n.lineColours = !n.lineColours; break; case kSetTint: n.iconColours = !n.iconColours; break; case kSetArrows: n.arrows = (n.arrows + by + 5) % 5; break; case kSetGlow: n.glow = (n.glow + by + 4) % 4; break; case kSetPins: n.pins = (n.pins + by + 3) % 3; break; case kSetWidth: n.mapLine = (n.mapLine + by + 4) % 4; break; case kSetMarkers: n.markers = !n.markers; break; case kSetTidy: n.tidy = !n.tidy; break; case kSetHeat: n.heat = !n.heat; break; case kSetInView: n.inView = !n.inView; break; case kSetDev: n.dev = !n.dev; break;
+            case kSetLine: n.lineColours = !n.lineColours; break; case kSetTint: n.iconColours = !n.iconColours; break; case kSetArrows: n.arrows = (n.arrows + by + 5) % 5; break; case kSetGlow: n.glow = (n.glow + by + 4) % 4; break; case kSetPins: n.pins = (n.pins + by + 3) % 3; break; case kSetWidth: n.mapLine = (n.mapLine + by + 4) % 4; break; case kSetMarkers: n.markers = !n.markers; break; case kSetTidy: n.tidy = !n.tidy; break; case kSetHeat: n.heat = !n.heat; break; case kSetInView: n.inView = !n.inView; break; case kSetDev: n.dev = !n.dev; break; case kSetOutline: n.outline = (n.outline + by + 4) % 4; break;
             case kSetList: n.stopList = (n.stopList + by + 3) % 3; break; case kSetCorner: n.cornerMetres = stepped(n.cornerMetres, 250, by, 0, 5000); break; case kSetHighway: n.highway = stepped(n.highway, 0.5f, by, 0, 5); break;
             case kSetDetour: n.maxDetour = stepped(n.maxDetour, 0.25f, by, 1, 5); break; case kSetStraight: n.maxStraight = stepped(n.maxStraight, 0.1f, by, 1, 4); }
         g_showInMenu = true;

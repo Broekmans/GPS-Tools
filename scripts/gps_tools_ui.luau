@@ -11,6 +11,9 @@
 --   heights: "z|z|...", the height of each of them, only when they are to be shown in the world as well; held: 1 while the game shows its own markers
 --   size: of those in the world, 0 small, 1 medium, 2 large
 --   s: "x,y,number;...;x,y" in driving order, the number negative for a stop on an icon of the map, the end last, also when only that is left; mode 1: always there, 2: for LIST_SECONDS after the map was closed, since seconds ago
+-- "gps_tools:trip": "3.7 km, about 4 min", what is left of the whole trip, once a second while that is known.
+-- "gps_tools:name": the name of a saved route that gets another one: asks for it with the kit's own keyboard, and answers "gps_tools:named" with the text, empty when the player cancels.
+-- "gps_tools:drive": "1" twice a second while the player wants auto drive, "0" when not any more; answered with "gps_tools:driven" when it ends here.
 -- Drawn by ourselves, as the game's own hint box stops the player moving.
 
 local UI = require("ui_kit")
@@ -102,6 +105,7 @@ local held = false
 local pinSize = 0
 local devMode = false                             -- the setting Dev mode: only then this script writes to the log what it draws
 local listMode, listAge = 0, LIST_SECONDS
+local trip, tripAge = "", 9
 local me: { number }? = nil
 local stopsListener = vise.events.on("gps_tools:stops", function(p: any)
     local mode, s, since = field(p, "mode"), field(p, "s"), field(p, "since")
@@ -126,6 +130,25 @@ local stopsListener = vise.events.on("gps_tools:stops", function(p: any)
     pinSize = if size == 1 or size == 2 then size else 0
     listMode = mode
     listAge = if type(since) == "number" and since >= 0 then since else LIST_SECONDS
+end)
+
+local function plain(p: any): string
+    return if type(p) == "string" then (string.gsub(p, '"', "")) else ""
+end
+local tripListener = vise.events.on("gps_tools:trip", function(p: any)
+    trip, tripAge = plain(p), 0
+end)
+local nameListener = vise.events.on("gps_tools:name", function(p: any)
+    local function answer(t: string)
+        vise.events.emit("gps_tools:named", t)
+    end
+    local ask = (UI :: any).keyboard
+    local ok = type(ask) == "function" and pcall(function()
+        ask({ title = "New route name", max = 32, on_done = answer, on_cancel = function() answer("") end }):open()
+    end)
+    if not ok then
+        popup, age = { title = "GPS Tools", note = "This version of VISE has no keyboard to type a name with" }, 0
+    end
 end)
 
 local function metres(d: number): string
@@ -177,6 +200,7 @@ end
 
 UI.hud(function(dt: number)
     listAge += dt
+    tripAge += dt
     clockNow += dt
     if #list < 1 or listMode == 0 or (listMode == 2 and listAge >= LIST_SECONDS) then return end
     local a = if listMode == 2 then math.clamp(math.min(listAge / FADE, (LIST_SECONDS - listAge) / FADE), 0, 1) else 1
@@ -197,7 +221,8 @@ UI.hud(function(dt: number)
     Draw.round_rect(x, top, LIST_W, h, 6, shade(SLATE, 0.6))
     put("ROUTE", top + LIST_HEAD / 2 - 1, LIST_SMALL, WHITE, true)
     Draw.rect(x + 10, top + LIST_HEAD - 5, Draw.measure("ROUTE", LIST_SMALL, "bold"), 2, shade(PINK, 0.9))
-    put(if #list == 1 then "last stop" elseif #list == 2 then "1 stop to go" else (#list - 1) .. " stops to go", top + LIST_HEAD / 2 - 1, LIST_SMALL, SOFT, false, true)
+    local whole = tripAge < 3 and trip ~= ""
+    put(if whole then trip elseif #list == 1 then "last stop" elseif #list == 2 then "1 stop to go" else (#list - 1) .. " stops to go", top + LIST_HEAD / 2 - 1, LIST_SMALL, if whole then WHITE else SOFT, false, true)
     for k, i in ipairs(rows) do
         local y = top + LIST_HEAD + LIST_ROW * (k - 1)
         local cy = y + LIST_ROW / 2
@@ -285,6 +310,75 @@ local function tellPlayer()
     vise.events.emit("gps_tools:player", string.format("%.2f %.2f %d %d", x, y, if car then 1 else 0, if type(wanted) == "number" then wanted else 0))
 end
 
+-- Auto drive: the game's own, without its cinematic camera. It begins as soon as the car can and there is a route; it is the game that drives.
+-- What is switched on here is always switched off again: at the end, when the player takes over, when the plugin falls silent, and when this script goes.
+-- in lower case: that is how the game makes the number of a key
+local BRAKES, BRAKE_HELD = { "input_veh_brake", "input_veh_car_brake" }, 0.7      -- a tap is the game's own "one speed down" (it has three), only holding it takes over
+local HANDS = { "input_veh_handbrake", "input_veh_car_handbrake", "input_veh_exit", "input_veh_move_left_only", "input_veh_move_right_only" }
+local DRIVE_START, DRIVE_LOST, DRIVE_SILENT, DRIVE_HANDS = 6, 4, 2, 1      -- seconds: to begin; without driving; without word from the plugin; before the keys count
+local driving, driveAge, driveIdle, driveHeard, driveBegun, driveBrake = false, 0, 0, 0, false, 0
+local function anyDown(names: { string }): boolean
+    for _, k in ipairs(names) do
+        if call("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, vise.joaat(k)) == true then return true end
+    end
+    return false
+end
+local function tell(note: string)
+    popup, age = { title = "Auto drive", note = note }, if popup ~= nil then math.min(age, FADE) else 0
+end
+local function inCar(): boolean
+    local ped = call("PLAYER::PLAYER_PED_ID", "->h")
+    return ped ~= nil and call("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", ped, false, false, false) == true
+end
+local function driveStop(note: string?)
+    if not driving then return end
+    driving = false
+    call("PLAYER::_CLEAR_PLAYER_BEHAVIOUR_OVERRIDE_CAMERA", "->")
+    call("PLAYER::_SET_PLAYER_AUTOPILOT_DISABLED", "b,b->", false, true)      -- not forbidden, but stop now
+    if note ~= nil then tell(note) end
+    vise.events.emit("gps_tools:driven", "0")
+end
+local driveListener = vise.events.on("gps_tools:drive", function(p: any)
+    if plain(p) ~= "1" then
+        driveStop("Off")
+        return
+    end
+    driveHeard = 0
+    if driving then return end
+    if not inCar() then
+        tell("Get in a car first, then choose it on the map again")
+        vise.events.emit("gps_tools:driven", "0")
+        return
+    end
+    driving, driveAge, driveIdle, driveBegun, driveBrake = true, 0, 0, false, 0
+    if not pcall(vise.native.call, "PLAYER::_SET_PLAYER_BEHAVIOUR_OVERRIDE_CAMERA", "->") then
+        driveStop("This version of the game does not have it")
+    end
+end)
+local function driveTick(dt: number)
+    if not driving then return end
+    dt = math.min(dt, 0.1)                      -- the time the map was open does not count
+    driveAge += dt
+    driveHeard += dt
+    if driveHeard > DRIVE_SILENT then driveStop("Off") return end
+    if not inCar() then driveStop("Off, you left the car") return end
+    if driveAge > DRIVE_HANDS then
+        driveBrake = if anyDown(BRAKES) then driveBrake + dt else 0
+        if driveBrake > BRAKE_HELD or anyDown(HANDS) then driveStop("Off, you drive") return end
+    end
+    if call("PLAYER::_IS_PLAYER_IN_VEHICLE_USING_AUTO_DRIVE", "->b") == true then
+        driveIdle = 0
+        if not driveBegun then
+            driveBegun = true
+            tell("On. Steer or hold the brake to take over")
+        end
+    else
+        driveIdle += dt
+        if not driveBegun and driveIdle > DRIVE_START then driveStop("Not possible with this vehicle or here")
+        elseif driveBegun and driveIdle > DRIVE_LOST then driveStop("Off, you drive") end
+    end
+end
+
 -- The stops in the world, as pins on the screen; the next one is bigger, with its distance, and waits at the side when it is out of view.
 local PINS = { [0] = { 15, 19, 11 }, { 18, 24, 13 }, { 22, 30, 15 } }      -- small, medium, large: a stop, the next one, its distance
 local PIN_HIGH, PIN_NEAR, PIN_EDGE = 4, 30, 34     -- metres above the road; no pin closer than this; from the side of the screen
@@ -342,10 +436,15 @@ vise.on_tick(function(dt: number)
         untilTell = 0.25
         tellPlayer()
     end
+    driveTick(dt)
     UI.tick(dt)
 end)
 vise.on_unload(function()
+    driveStop(nil)
+    vise.events.off(driveListener)
     vise.events.off(listener)
     vise.events.off(stopsListener)
+    vise.events.off(tripListener)
+    vise.events.off(nameListener)
 end)
 vise.log("gps_tools_ui: ready")

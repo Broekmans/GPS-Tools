@@ -3,7 +3,7 @@
 // thread, and the tick does the slow work: saving the file and telling the menu about new values.
 #pragma once
 
-struct Config { bool enabled = true, dump = false, trips = false, markers = false, tidy = true, holdKey = false, minimapStops = true, mapList = true, lineColours = true, iconColours = true, inView = true, heat = true, keepEnd = false, dev = false; int switchKey = VK_F11, stopKey = 'T', stopList = 1, arrows = 1, glow = 3, pins = 0, mapLine = 2; float mapListX = 13.5f, mapListY = 54.3f, mapListSize = 102, cornerMetres = 1250, highway = 2, maxDetour = 2.5f, maxStraight = 1.6f; };
+struct Config { bool enabled = true, dump = false, trips = false, markers = false, tidy = true, holdKey = false, minimapStops = true, mapList = true, lineColours = true, iconColours = true, inView = true, heat = true, keepEnd = false, dev = false; int switchKey = VK_F11, stopKey = 'T', stopList = 1, arrows = 1, glow = 3, pins = 0, mapLine = 2, outline = 3; float mapListX = 13.5f, mapListY = 54.3f, mapListSize = 102, cornerMetres = 1250, highway = 2, maxDetour = 2.5f, maxStraight = 1.6f; };
 SRWLOCK g_cfgLock = SRWLOCK_INIT;                 // guards the next five
 Config g_cfg;
 SRWLOCK g_fileLock = SRWLOCK_INIT;               // the ini itself and g_cfgTime; taken before g_cfgLock, never after
@@ -46,6 +46,7 @@ Config currentConfig() {                          // re-reads the file whenever 
             else if (!_stricmp(key, "RoadGlow")) c.glow = v >= 0 && v <= 3 ? int(v) : 1;
             else if (!_stricmp(key, "MapListSize")) c.mapListSize = v >= 70 && v <= 145 ? v : 100;
             else if (!_stricmp(key, "DevMode")) c.dev = v != 0;
+            else if (!_stricmp(key, "MapLineOutline")) c.outline = v >= 0 && v <= 3 ? int(v) : 3;
             else if (!_stricmp(key, "MapLineWidth")) c.mapLine = v >= 0 && v <= 3 ? int(v) : 0;
             else if (!_stricmp(key, "MarkerSize")) c.pins = v >= 0 && v <= 2 ? int(v) : 0;
             else if (!_stricmp(key, "MarkersInView")) c.inView = v != 0;
@@ -72,9 +73,10 @@ bool saveConfig(const Config& c) {
     std::string in, out; char buf[512]; size_t n;
     if (FILE* f = _wfopen(iniPath().c_str(), L"rb")) { while ((n = fread(buf, 1, sizeof buf, f)) > 0) in.append(buf, n); fclose(f); }
     else if (GetFileAttributesW(iniPath().c_str()) != INVALID_FILE_ATTRIBUTES) return false;
-    struct { const char* key; char text[32]; bool done; } v[] = {{"Enabled", "", false}, {"CornerMetres", "", false}, {"PreferHighways", "", false}, {"MaxDetour", "", false}, {"MaxStraight", "", false}, {"SwitchKey", "", false}, {"DetourMarkers", "", false}, {"RemoveMarkers", "", false}, {"HoldStopKey", "", false}, {"StopKey", "", false}, {"StopList", "", false}, {"MinimapStops", "", false}, {"MapList", "", false}, {"MapListX", "", false}, {"MapListY", "", false}, {"LineColours", "", false}, {"ShortestKeepsEnd", "", false}, {"IconColours", "", false}, {"RoadArrows", "", false}, {"AvoidWantedAreas", "", false}, {"MarkersInView", "", false}, {"MapListSize", "", false}, {"RoadGlow", "", false}, {"MarkerSize", "", false}, {"MapLineWidth", "", false}, {"DevMode", "", false}};
+    struct { const char* key; char text[32]; bool done; } v[] = {{"Enabled", "", false}, {"CornerMetres", "", false}, {"PreferHighways", "", false}, {"MaxDetour", "", false}, {"MaxStraight", "", false}, {"SwitchKey", "", false}, {"DetourMarkers", "", false}, {"RemoveMarkers", "", false}, {"HoldStopKey", "", false}, {"StopKey", "", false}, {"StopList", "", false}, {"MinimapStops", "", false}, {"MapList", "", false}, {"MapListX", "", false}, {"MapListY", "", false}, {"LineColours", "", false}, {"ShortestKeepsEnd", "", false}, {"IconColours", "", false}, {"RoadArrows", "", false}, {"AvoidWantedAreas", "", false}, {"MarkersInView", "", false}, {"MapListSize", "", false}, {"RoadGlow", "", false}, {"MarkerSize", "", false}, {"MapLineWidth", "", false}, {"DevMode", "", false}, {"MapLineOutline", "", false}};
     snprintf(v[0].text, 32, "%d", c.enabled); snprintf(v[1].text, 32, "%.0f", c.cornerMetres); snprintf(v[2].text, 32, "%g", c.highway);
     snprintf(v[3].text, 32, "%g", c.maxDetour); snprintf(v[4].text, 32, "%g", c.maxStraight); snprintf(v[5].text, 32, "%d", c.switchKey); snprintf(v[6].text, 32, "%d", c.markers); snprintf(v[7].text, 32, "%d", c.tidy); snprintf(v[8].text, 32, "%d", c.holdKey); snprintf(v[9].text, 32, "%d", c.stopKey); snprintf(v[10].text, 32, "%d", c.stopList); snprintf(v[11].text, 32, "%d", c.minimapStops); snprintf(v[12].text, 32, "%d", c.mapList); snprintf(v[13].text, 32, "%g", c.mapListX); snprintf(v[14].text, 32, "%g", c.mapListY); snprintf(v[15].text, 32, "%d", c.lineColours); snprintf(v[16].text, 32, "%d", c.keepEnd); snprintf(v[17].text, 32, "%d", c.iconColours); snprintf(v[18].text, 32, "%d", c.arrows); snprintf(v[19].text, 32, "%d", c.heat); snprintf(v[20].text, 32, "%d", c.inView); snprintf(v[21].text, 32, "%.0f", c.mapListSize); snprintf(v[22].text, 32, "%d", c.glow); snprintf(v[23].text, 32, "%d", c.pins); snprintf(v[24].text, 32, "%d", c.mapLine); snprintf(v[25].text, 32, "%d", c.dev);
+    snprintf(v[26].text, 32, "%d", c.outline);
     if (in.empty()) in = "[GpsTools]\n";
     for (size_t at = 0; at < in.size();) {
         size_t end = in.find('\n', at); if (end == std::string::npos) end = in.size(); else end++;
@@ -126,7 +128,7 @@ struct MenuExt {
     int (*setText)(uint64_t, const char*);
 };
 static_assert(sizeof(MenuExt) == 0x88 && offsetof(MenuExt, setFloat) == 0x68, "menu table layout");
-const MenuExt* g_menu; uint64_t g_page, g_rowMini, g_rowMapList, g_rowLine, g_rowTint, g_rowDev, g_rowWidth, g_rowArrows, g_rowGlow, g_rowInView, g_rowPins, g_rowHeat, g_rowKeepEnd, g_rowOn, g_rowCorner, g_rowHighway, g_rowDetour, g_rowStraight, g_rowShown, g_rowMine, g_rowGame, g_rowKey, g_rowStyle, g_rowMarkers, g_rowTidy, g_rowHold, g_rowStopKey, g_rowList;
+const MenuExt* g_menu; uint64_t g_page, g_rowMini, g_rowMapList, g_rowLine, g_rowTint, g_rowOutline, g_rowDev, g_rowWidth, g_rowArrows, g_rowGlow, g_rowInView, g_rowPins, g_rowHeat, g_rowKeepEnd, g_rowOn, g_rowCorner, g_rowHighway, g_rowDetour, g_rowStraight, g_rowShown, g_rowMine, g_rowGame, g_rowKey, g_rowStyle, g_rowMarkers, g_rowTidy, g_rowHold, g_rowStopKey, g_rowList;
 
 const MenuExt* findMenu() {
     HMODULE m = GetModuleHandleW(L"vise-menu.asi"); if (!m) return nullptr;
@@ -173,8 +175,10 @@ void onMapList(void*, int v) { change([&](Config& c) { c.mapList = v != 0; }); }
 void onTint(void*, int v) { change([&](Config& c) { c.iconColours = v != 0; }); }
 void onInView(void*, int v) { change([&](Config& c) { c.inView = v != 0; }); }
 const char* const kRoadNames[] = {"Off", "Arrows", "Large arrows", "Dashes", "Solid line"}; const char* const kGlowNames[] = {"Off", "Slight", "Medium", "Strong"}; const char* const kWidthNames[] = {"Normal", "Thick", "Thicker", "Thickest"}; const char* const kPinNames[] = {"Small", "Medium", "Large"};
+const char* const kOutlineNames[4] = {"Off", "Thin", "Medium", "Thick"};
 void onArrows(void*, int v) { change([&](Config& c) { if (v >= 0 && v <= 4) c.arrows = v; }); }
 void onDev(void*, int v) { change([&](Config& c) { c.dev = v != 0; }); }
+void onOutline(void*, int v) { change([&](Config& c) { if (v >= 0 && v <= 3) c.outline = v; }); }
 void onWidth(void*, int v) { change([&](Config& c) { if (v >= 0 && v <= 3) c.mapLine = v; }); }
 void onPins(void*, int v) { change([&](Config& c) { if (v >= 0 && v <= 2) c.pins = v; }); }
 void onGlow(void*, int v) { change([&](Config& c) { if (v >= 0 && v <= 3) c.glow = v; }); }
@@ -251,11 +255,13 @@ template <class Down> bool pickKey(Down down) {
 }
 
 // The last route to the player's waypoint, both ways, for the A/B test on the menu page.
+// The game counts 150 per second of driving, but at the speed of its own traffic. Players are faster: 15 real drives took 0.6 of that.
+inline double driveSeconds(const Stats& s) { return s.drive / 150 * 0.6; }
 struct Comparison { bool any, shown; Stats mine, game; const char* why; float from[2], to[2]; int via; const char* note; bool stops; };   // why: there is only the game's route; via: markers passed; note: why (some) are not
 SRWLOCK g_compareLock = SRWLOCK_INIT; Comparison g_compare; std::atomic<bool> g_compareNew{false}; std::atomic<unsigned> g_compareCount{0};
 void compared(const Comparison& c) { AcquireSRWLockExclusive(&g_compareLock); g_compare = c; ReleaseSRWLockExclusive(&g_compareLock); g_compareNew = true; g_compareCount++; }
 std::string describe(const Stats& s) {
-    char t[120]; int sec = int(s.drive / 150 + 0.5);          // the game counts 150 per second of driving
+    char t[120]; int sec = int(driveSeconds(s) + 0.5);          // the game counts 150 per second of driving
     snprintf(t, sizeof t, "%.1f corners, %.1f km, %.0f%% highway, %d:%02d min", s.corners, s.length / 1000., s.length ? 100. * s.highway / s.length : 0., sec / 60, sec % 60);
     return t;
 }
@@ -308,6 +314,7 @@ void addMenuPage(const Config& c) {
     bad += 0 != m->addToggle(id, "Route line in the stop colours", "On: the line to each stop has the colour of its pin, on the map and the minimap. The part to the end has the colour of its icon, or else the game's. Off: one colour. Default on.", c.lineColours, onLine, nullptr, &g_rowLine);
     bad += 0 != m->addToggle(id, "Line in the colours of the icons", "On: the line to a stop on an icon has the colour of that icon, also to the end of the route, and so have the lists. Other stops keep the colour of their pin. Off: the colour goes by the number of the stop. Default on.", c.iconColours, onTint, nullptr, &g_rowTint);
     bad += 0 != m->addList(id, "Line thickness on the map", "How thick the line of your route is on the open map. The minimap keeps the game's own. Default Thicker.", kWidthNames, 4, c.mapLine, onWidth, nullptr, &g_rowWidth);
+    bad += 0 != m->addList(id, "Outline around the line on the map", "A dark edge around the line of your route on the open map, so it stands out from the streets. The minimap keeps the game's own. Default Thick.", kOutlineNames, 4, c.outline, onOutline, nullptr, &g_rowOutline);
     bad += 0 != m->addList(id, "Route on the road", "How your route looks on the road ahead, in the colours of its line. Stays away while another mod draws arrows there. Default Arrows.", kRoadNames, 5, c.arrows, onArrows, nullptr, &g_rowArrows);
     bad += 0 != m->addList(id, "Glow on the road", "Light in the colour of the line around it on the road, best seen at night. Default Strong.", kGlowNames, 4, c.glow, onGlow, nullptr, &g_rowGlow);
     bad += 0 != m->addToggle(id, "Stop markers while you play", "The stops and the end of your route as pins on the screen, where they are in the world, with the distance to the next one. Hidden while you hold d-pad down: the game shows its own then. Default on.", c.inView, onInView, nullptr, &g_rowInView);
@@ -353,6 +360,7 @@ void settingsTick() {
     if (g_rowDev) g_menu->setToggle(g_rowDev, c.dev);
     if (g_rowTint) g_menu->setToggle(g_rowTint, c.iconColours);
     if (g_rowWidth) g_menu->setList(g_rowWidth, c.mapLine);
+    if (g_rowOutline) g_menu->setList(g_rowOutline, c.outline);
     if (g_rowArrows) g_menu->setList(g_rowArrows, c.arrows);
     if (g_rowGlow) g_menu->setList(g_rowGlow, c.glow);
     if (g_rowInView) g_menu->setToggle(g_rowInView, c.inView);

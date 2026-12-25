@@ -94,11 +94,12 @@ void writeLines() {
 #include "settings.h"
 
 uint64_t g_cutsceneNative; std::atomic<bool> g_cutscene{false};
-void switchTick(); void stopListTick();
+void switchTick(); void stopListTick(); void tripTotalTick(); void nameTick();
 void arrowsTick(); void heatTick(); void tripTick(bool redrawing); int g_step;       // g_step: not 0 while the waypoint is being put back
+void driveTick();      // in drive.h
 void onTick(void*) {
     settingsTick();
-    switchTick(); stopListTick();
+    switchTick(); stopListTick(); tripTotalTick(); nameTick(); driveTick();
     tripTick(g_step != 0); arrowsTick(); heatTick();
     if (g_cutsceneNative) {
         NativeCall c{}; c.size = sizeof c;
@@ -320,6 +321,8 @@ void putWaypoint(const float at3[3]) {
 #include "routecolour.h"
 #include "arrows.h"
 #include "heat.h"
+#include "drive.h"
+#include "triptotal.h"
 // The popup is drawn by scripts/gps_tools_ui.luau. Texts must not contain double quotes.
 void popup(bool on, const Comparison* c, const char* note) {
     if (g_host->size < sizeof(Host) || !g_host->emit) return;
@@ -329,7 +332,7 @@ void popup(bool on, const Comparison* c, const char* note) {
         const Stats &is = on ? c->mine : c->game, &was = on ? c->game : c->mine;
         auto share = [](const Stats& s) { return s.length ? 100. * s.highway / s.length : 0.; };
         snprintf(t, sizeof t, "{\"title\":\"%s\",\"c0\":%.1f,\"c1\":%.1f,\"l0\":%u,\"l1\":%u,\"h0\":%.0f,\"h1\":%.0f,\"t0\":%.0f,\"t1\":%.0f,\"via\":%d,\"stops\":%d}", title,
-                 was.corners, is.corners, was.length, is.length, share(was), share(is), was.drive / 150, is.drive / 150, c->via, c->stops);
+                 was.corners, is.corners, was.length, is.length, share(was), share(is), driveSeconds(was), driveSeconds(is), c->via, c->stops);
     }
     Str name{"gps_tools:popup", 15}, text{t, strlen(t)}; g_host->emit(g_host->ctx, &name, &text, 0);
 }
@@ -524,7 +527,7 @@ void reroute() {
     float limit = std::fmin(gs.length * cfg.maxDetour, std::fmax(gs.length * 1.1f, straight * cfg.maxStraight)) + 200 + gs.heat * kHeatRoom;
     // Past the player's markers first, if there are any. A corner may cost as much extra as it does without them.
     int via = 0; bool ordered = false; Dir next{}; const char* note = nullptr; const float from[2] = {at<float>(p, 0), at<float>(p, 4)}, to[2] = {at<float>(p, 0x10), at<float>(p, 0x14)};
-    if (cfg.enabled) findShortest(g_world, from, cfg.keepEnd);
+    if (cfg.enabled) { findShortest(g_world, from, cfg.keepEnd); nearestByRoad(g_world, from); }
     if (cfg.enabled) { std::vector<Marker> marks = markersFor(from, to, note, ordered); if (!marks.empty()) {
         g_detourUntil = GetTickCount64() + 1500; const char* no = detour(rq, marks, ordered, note, from, to, cfg, best, s); g_world.open.clear();
         if (no) { note = no; say("GpsTools: no detour via %zu %s: %s", marks.size(), ordered ? "stops" : "markers", no); } else { via = int(marks.size()); next = {marks[0].x, marks[0].y}; if (ordered) lineStops(marks); } }
@@ -700,7 +703,7 @@ extern "C" __declspec(dllexport) int vise_plugin_init(const Host* host, PluginIn
     if (!host || !info) return 1;
     if (host->size < 0x68 || host->major != 1 || host->minor < 5) return 2;
     g_host = host; g_listStop = false;
-    *info = {sizeof(PluginInfo), 1, 5, {"GpsTools", 8}, {"1.0.2", 5}, {"local", 5}};
+    *info = {sizeof(PluginInfo), 1, 5, {"GpsTools", 8}, {"1.3.0", 5}, {"local", 5}};
     ImageInfo img{}; img.size = sizeof img;
     if (!host->imageInfo || host->imageInfo(host->ctx, &img) || !img.base) return 3;
     g_base = reinterpret_cast<uint8_t*>(img.base);
@@ -718,8 +721,10 @@ extern "C" __declspec(dllexport) int vise_plugin_init(const Host* host, PluginIn
     if (!find("GRAPHICS::DRAW_LIGHT_WITH_RANGE", g_lightNative) && !find("0xF206D80B2D261FB3", g_lightNative)) { g_lightNative = 0; hostLog(3, "GpsTools: the game's lights are not there, no glow on the road"); }
     { const Str event{"gps_tools:player", 16}; static uint64_t handle;
       if (host->size < sizeof(Host) || !host->listen || host->listen(host->ctx, &event, onPlayer, nullptr, &handle)) hostLog(3, "GpsTools: cannot follow the player, drives are not measured"); }
+    { const Str event{"gps_tools:named", 15}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onNamed, nullptr, &handle); }
+    { const Str event{"gps_tools:driven", 16}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onDriven, nullptr, &handle); }
     uint64_t h; if (host->onTick) host->onTick(host->ctx, onTick, nullptr, &h);
-    hostLog(2, "GpsTools 1.0.2: ready");
+    hostLog(2, "GpsTools 1.3.0: ready");
     return 0;
 }
 extern "C" __declspec(dllexport) void vise_plugin_shutdown() {

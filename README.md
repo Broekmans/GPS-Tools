@@ -2,7 +2,7 @@
 
 # GPS Tools
 
-A better GPS for the PC version of GTA VI, as a plugin for the VISE mod loader. It gives you trips with several stops, which the stock game does not have, plus smoother routes, saved routes, and a route line you can follow on the road itself.
+A better GPS for the PC version of GTA VI, as a plugin for the VISE mod loader. It gives you trips with several stops, which the stock game does not have, plus a finder for the nearest shop, auto drive, smoother routes, saved routes, and a route line you can follow on the road itself.
 
 GPS Tools only works on **your own waypoint**. Missions, cutscenes and other scripted events keep the game's own route.
 
@@ -25,6 +25,22 @@ GPS Tools only works on **your own waypoint**. Missions, cutscenes and other scr
 
 ![One click on Shortest route changes the order of the stops](docs/images/shortest.gif)
 
+### Find the nearest
+![The Find tab with 19 kinds of places, and a route on the map](docs/images/finder.jpg)
+
+- The tab **Find** in the map window lists the nearest gun store, gas station, food, garage and more: 20 kinds of places.
+- It only knows places **you have already discovered**.
+- Click a row to go there, click it again for the next nearest. The **+** makes it the first stop of the route you already have.
+- Places added by other mods show up as well.
+
+### Auto drive
+![Click Auto drive, close the map, sit back](docs/images/autodrive.jpg)
+
+- Get in a car, set a route, click **Auto drive** in the map window and close the map. The game drives along your route.
+- This is the game's own auto drive. The stock game only offers it with the cinematic camera; here it works from the normal one.
+- Take over at any moment: steer, hold the brake, pull the handbrake or get out.
+- It stops by itself at the end of the route and when a mission or cutscene begins.
+
 ### Smoother routes
 ![The same trip: 7.1 corners on the game's route, 4.0 with GPS Tools](docs/images/compare.jpg)
 
@@ -42,7 +58,9 @@ When the police lose sight of you, they search in a red circle on the map. After
 
 - Shows every stop with its name, icon and distance.
 - Drag a row to change the order, click it to see the place on the map, or click the X to remove it.
-- Save routes and load them again later.
+- See how long the whole trip is, in distance and time.
+- **Undo** takes back your last change, up to 20 of them.
+- Save routes, give them a name of your own with the pen, and load them again later.
 - Change almost every setting without leaving the map.
 - Move the window by its title and resize it at its corner.
 
@@ -55,7 +73,7 @@ When the police lose sight of you, they search in a red circle on the map. After
 ### A line in the colours of your stops
 ![A route on the map with each part in the colour of its stop](docs/images/map.jpg)
 
-Each part of the route has the colour of the stop or map icon it leads to. You can make the line on the map up to four times as thick.
+Each part of the route has the colour of the stop or map icon it leads to. You can make the line on the map up to four times as thick, and a dark outline makes it stand out.
 
 ### Your route on the road
 ![A solid green line on the road](docs/images/road.jpg)
@@ -78,7 +96,7 @@ With another game build the mod checks the game's code first. What it does not r
 
 ## Install
 1. Close the game.
-2. Download `GPS-Tools-1.0.2.zip` from the Releases page.
+2. Download `GPS-Tools-1.3.0.zip` from the Releases page.
 3. Copy the `plugins` and `scripts` folders from the zip into the launcher's version folder, the one that already has a `plugins` and a `scripts` folder.
 4. Start the game, open the map and set a waypoint.
 
@@ -91,6 +109,8 @@ When updating, keep your own `GpsTools.ini` if you want to keep your settings.
 | Set a waypoint, or add a stop | Click on the map | Press the waypoint button |
 | Remove a stop | Click the stop | Press on the stop |
 | Start over | **Clear route** in the window on the map | Remove the stops one by one |
+| Go to the nearest shop, gas station, ... | **Find** in the window on the map | - |
+| Let the car drive | **Auto drive** in the window on the map | - |
 | Switch between GPS Tools and the game's route | **F11** | - |
 
 With **Hold a key to add a stop** turned on, a normal click or a short press starts a new route. You add a stop by holding **T** while you click, or by holding the waypoint button.
@@ -110,12 +130,13 @@ Delete these files:
 The mod never writes to the game's files or your savegame. Its changes to the game are only in memory and are gone when the game closes.
 
 ## Privacy
-The mod has no code to connect to the internet. It saves only your settings and the routes you choose to save.
+The mod has no code to connect to the internet. It saves only your settings and the routes you choose to save. While you type a name for a route, it reads your keyboard for that name only, so that the game does not react to the keys.
 
 **Dev mode** is off by default. When you turn it on, the mod also writes what it does to `vise.log`, including the places you click and drive to. That helps with finding a fault, but look through the log before you share it.
 
 ## Good to know
 - The game only shows a GPS route while you are in a vehicle. On foot you can plan a route on the map, and the line appears once you get in.
+- Auto drive does not work in every vehicle. A message tells you when it can't start. Another mod that changes auto drive can get in the way.
 - If another mod also draws arrows on the road, GPS Tools leaves its own out. Turn one of the two off.
 - A few map icons have no drawing in the map window yet and show as a coloured ring.
 - Pins of your stops stay on the map until you remove the route or close the game.
