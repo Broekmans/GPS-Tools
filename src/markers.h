@@ -158,40 +158,45 @@ std::atomic<uint64_t> g_mapSeen{0};               // when the map was last open,
 #include "mapview.h"
 #include "pad.h"
 #include "inview.h"
-bool longPressCounts(const uint8_t* c) {          // is there a choice to make: a new route or another stop
-    AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.enabled && g_cfg.holdKey; ReleaseSRWLockShared(&g_cfgLock); float at_[3];
-    if (!on || !g_press.works || g_base[kMissionFlag] || !waypointAt(at_)) return false;
+bool holdCounts(const uint8_t* c) {               // can a long press add a stop here: there is a route, and it is not on one of its own places
+    AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.enabled; ReleaseSRWLockShared(&g_cfgLock); float at_[3];
+    if (!on || !g_stopsWork || !g_press.works || g_base[kMissionFlag] || !waypointAt(at_)) return false;
     const uint32_t hover = at<uint32_t>(c, 0x7C); if (!hover) return true;
     const uint8_t* own = at<const uint8_t*>(at<const uint8_t*>(g_base, kMarkerLists), 8); if (own && at<uint32_t>(own, kIconHandle) == hover) return false;
     for (const Marker& m : stopsNow()) if (m.handle == hover) return false;
     return true;
 }
+#include "hold.h"
 void mapHook(void* cursor) {
     g_mapSeen = GetTickCount64();
-    static bool waiting, key; static uint64_t down, mouse; uint8_t* c = static_cast<uint8_t*>(cursor); int pad = kPressPlain;
+    static bool waiting, key, fit; static uint64_t down, mouse; uint8_t* c = static_cast<uint8_t*>(cursor); int pad = kPressPlain;
     AcquireSRWLockShared(&g_cfgLock); const int k = g_cfg.stopKey; ReleaseSRWLockShared(&g_cfgLock);
     DWORD front = 0; GetWindowThreadProcessId(GetForegroundWindow(), &front); const uint64_t now = GetTickCount64(); const bool ours = front == GetCurrentProcessId();
     if (k && ours && (GetAsyncKeyState(k) & 0x8000)) down = now;
     if (ours && (GetAsyncKeyState(VK_LBUTTON) & 0x8000)) mouse = now;
-    padFrame(cursor, ours);
-    const bool list = listFrame(), press = c[0xB0] == 1 && c[0xB1] == 1, keyNow = down && now - down <= 300, byMouse = mouse && now - mouse <= 300;
+    padFrame(cursor, ours); fitFrame();
+    const bool list = listFrame(), keyNow = down && now - down <= 300, byMouse = mouse && now - mouse <= 300;
+    const bool held = holdFrame(c, ours, list, byMouse && c[0xB0] == 1 && c[0xB1] == 1, !waiting && !keyNow && !g_press.waits), press = c[0xB0] == 1 && c[0xB1] == 1;
     if (list || press || c[0xB0] == 1) { if (g_press.waits && !list && press) c[0xB0] = c[0xB1] = 0; else g_press.waits = false; }      // something else was pressed meanwhile; the same press again changes nothing
+    if (press && byMouse) g_press.looked = true;
     if (g_press.waits) {                          // a press on the controller that was kept back: the game gets it once it is clear what it means
         if ((pad = padWaiting()) != kPressWait) { if (viewOf(cursor)) c[0xB1] = reinterpret_cast<bool (*)(void*)>(g_base + kMapPress)(cursor); else pad = kPressPlain; }
     } else if (press && !list && !waiting && !keyNow && !byMouse && g_stopsWork) {
-        if (g_press.used || longPressCounts(c)) pad = padPress();
-        if (pad == kPressWait || pad == kPressDrop) c[0xB0] = c[0xB1] = 0;
+        pad = padPress(holdCounts(c)); if (pad == kPressWait || pad == kPressDrop) c[0xB0] = c[0xB1] = 0;
+    } else if (!press && !list && !waiting && !keyNow && !byMouse && padHeld() && holdCounts(c) && viewOf(cursor)) {      // the game has said nothing yet: it reports the press when the button comes up
+        c[0xB1] = reinterpret_cast<bool (*)(void*)>(g_base + kMapPress)(cursor); if (c[0xB1]) { pad = kPressLong; g_press.used = true; }
     }
     if (list) { waiting = false; c[0xB1] = c[0xB2] = 0; g_mapUpdate(cursor); }      // a press on the list, not on the map below it
     else if (g_stopsWork && c[0xB0] == 1 && c[0xB1] == 1) {                              // a press for the waypoint
         if (!waiting) {                                                                   // the game may tell us when the button goes up
-            key = keyNow || pad == kPressLong;
-            if (pad != kPressPlain) say("GpsTools: %s press on the map with controller button %d", key ? "long" : "short", g_press.button);
-            else say("GpsTools: click on the map, %s %s", keyName(k).c_str(), key ? "held" : "not held");
+            key = keyNow || pad == kPressLong || held; fit = held || pad == kPressLong;
+            if (held) {}
+            else if (pad != kPressPlain) say("GpsTools: %s press on the map with controller button %d", key ? "long" : "short", g_press.button);
+            else say("GpsTools: %s on the map, %s %s", byMouse ? "click" : "press of an unknown button", keyName(k).c_str(), key ? "held" : "not held");
         }
         const size_t before = stopsNow().size();
         waiting = !stopClick(c, key, currentConfig(), [&] { g_mapUpdate(cursor); });
-        if (stopsNow().size() > before) { markersNew(stopsNow().back()); markersSeen(); }                                  // the search for the new waypoint takes it along
+        if (stopsNow().size() > before) { markersNew(stopsNow().back()); markersSeen(); if (fit) fitEnd(); }                                  // the search for the new waypoint takes it along
     } else { waiting = false; g_mapUpdate(cursor); }
     endDeleted(); lookFrame(cursor); mapTick(); if (g_styles) showNextStop(stopsShown());
 }

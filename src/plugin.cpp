@@ -527,7 +527,7 @@ void reroute() {
     float limit = std::fmin(gs.length * cfg.maxDetour, std::fmax(gs.length * 1.1f, straight * cfg.maxStraight)) + 200 + gs.heat * kHeatRoom;
     // Past the player's markers first, if there are any. A corner may cost as much extra as it does without them.
     int via = 0; bool ordered = false; Dir next{}; const char* note = nullptr; const float from[2] = {at<float>(p, 0), at<float>(p, 4)}, to[2] = {at<float>(p, 0x10), at<float>(p, 0x14)};
-    if (cfg.enabled) { findShortest(g_world, from, cfg.keepEnd); nearestByRoad(g_world, from); }
+    if (cfg.enabled) { findShortest(g_world, from, cfg.keepEnd); nearestByRoad(g_world, from); fitByRoad(g_world, from); }
     if (cfg.enabled) { std::vector<Marker> marks = markersFor(from, to, note, ordered); if (!marks.empty()) {
         g_detourUntil = GetTickCount64() + 1500; const char* no = detour(rq, marks, ordered, note, from, to, cfg, best, s); g_world.open.clear();
         if (no) { note = no; say("GpsTools: no detour via %zu %s: %s", marks.size(), ordered ? "stops" : "markers", no); } else { via = int(marks.size()); next = {marks[0].x, marks[0].y}; if (ordered) lineStops(marks); } }
@@ -703,7 +703,7 @@ extern "C" __declspec(dllexport) int vise_plugin_init(const Host* host, PluginIn
     if (!host || !info) return 1;
     if (host->size < 0x68 || host->major != 1 || host->minor < 5) return 2;
     g_host = host; g_listStop = false;
-    *info = {sizeof(PluginInfo), 1, 5, {"GpsTools", 8}, {"1.3.0", 5}, {"local", 5}};
+    *info = {sizeof(PluginInfo), 1, 5, {"GpsTools", 8}, {"1.5.2", 5}, {"local", 5}};
     ImageInfo img{}; img.size = sizeof img;
     if (!host->imageInfo || host->imageInfo(host->ctx, &img) || !img.base) return 3;
     g_base = reinterpret_cast<uint8_t*>(img.base);
@@ -724,7 +724,7 @@ extern "C" __declspec(dllexport) int vise_plugin_init(const Host* host, PluginIn
     { const Str event{"gps_tools:named", 15}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onNamed, nullptr, &handle); }
     { const Str event{"gps_tools:driven", 16}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onDriven, nullptr, &handle); }
     uint64_t h; if (host->onTick) host->onTick(host->ctx, onTick, nullptr, &h);
-    hostLog(2, "GpsTools 1.3.0: ready");
+    hostLog(2, "GpsTools 1.5.2: ready");
     return 0;
 }
 extern "C" __declspec(dllexport) void vise_plugin_shutdown() {

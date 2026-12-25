@@ -2,6 +2,8 @@
 // replaced by simple ones: cost = length * 150 / speed, and lanesA == 0 closes a direction.
 #include "../src/routefile.h"
 #include "../src/router.h"
+using fc::Dir;
+#include "../src/along.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -199,6 +201,18 @@ int main() {
           std::vector<std::vector<float>> r(n + 1, std::vector<float>(n + 1)); for (auto& a : r) for (float& f : a) f = float(rnd() % 1000);
           for (int keep = 0; keep < 2; keep++) { std::vector<int> o; for (int i = 1; i <= n; i++) o.push_back(i); float best = 1e9f; do if (!keep || o.back() == n) best = std::fmin(best, Router::orderLength(r, o)); while (std::next_permutation(o.begin(), o.end()));
             auto got = Router::shortestOrder(r, keep); auto s = got; std::sort(s.begin(), s.end()); CHECK(int(s.size()) == n && s[0] == 1 && s[n - 1] == n && (!keep || got.back() == n)); CHECK(std::fabs(Router::orderLength(r, got) - best) < 0.5f); } } }
+    { puts("search along the route");
+      std::vector<Dir> p; for (int i = 0; i <= 200; i++) p.push_back({i * 10.f, 0}); for (int i = 1; i <= 100; i++) p.push_back({2000, i * 10.f}); for (int i = 1; i <= 200; i++) p.push_back({2000 - i * 10.f, 1000});      // out, up and back
+      const RouteLine l(p); CHECK(std::fabs(l.length() - 5000) < 1); Beside b = l.beside(505, -40); CHECK(std::fabs(b.off - 40) < 0.1f && std::fabs(b.along - 505) < 1); b = l.beside(1000, 900); CHECK(std::fabs(b.off - 100) < 0.1f && std::fabs(b.along - 4000) < 1);
+      b = l.beside(1000, 495); CHECK(std::fabs(b.along - 1000) < 1); b = l.beside(1000, 505); CHECK(std::fabs(b.along - 1000) < 1);      // as near on the way back: the first time past it counts
+      b = l.beside(500, 0, 600); CHECK(std::fabs(b.off - 100) < 0.1f && std::fabs(b.along - 600) < 1);
+      const std::vector<Dir> r{{1000, 5}, {2000, 500}, {900, 1000}, {0, 1000}}; CHECK(l.turnOf(200, r) == 0 && l.turnOf(1500, r) == 1 && l.turnOf(3000, r) == 2 && l.turnOf(4500, r) == 3);
+      CHECK(l.turnOf(4500, {{1000, 5}, {5000, 5000}, {0, 1000}}) == 1 && RouteLine({}).beside(1, 1).off > 1e8f && RouteLine({}).turnOf(5, {{1, 1}}) == 0);      // a stop that is not on the line yet
+      std::mt19937 rnd(3); std::vector<Dir> q; Dir at{0, 0}; for (int i = 0; i < 2560; i++) { q.push_back(at); at.x += float(int(rnd() % 41) - 18); at.y += float(int(rnd() % 41) - 20); } const RouteLine z(q); auto t0 = std::chrono::steady_clock::now(); float sum = 0; for (int i = 0; i < 400; i++) sum += z.beside(float(rnd() % 6000), float(int(rnd() % 4000) - 2000)).off;
+      printf("  400 places beside a line of 2560 points: %.2f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+      for (int i = 0; i < 300; i++) { const float x = float(rnd() % 6000), y = float(int(rnd() % 4000) - 2000); float least = 1e9f; for (size_t k = 0; k + 1 < q.size(); k++) { const float vx = q[k + 1].x - q[k].x, vy = q[k + 1].y - q[k].y, n = vx * vx + vy * vy; float t = n > 0 ? ((x - q[k].x) * vx + (y - q[k].y) * vy) / n : 0; t = std::fmax(0.f, std::fmin(1.f, t)); least = std::fmin(least, std::hypot(q[k].x + t * vx - x, q[k].y + t * vy - y)); } const float got = z.beside(x, y).off; CHECK(got >= least - 0.01f && got < least + 21); }      // against looking at all of it
+      std::vector<std::vector<float>> d(5, std::vector<float>(5, 0.f)); auto set = [&](int a, int c, float m) { d[a][c] = m; }; set(0, 1, 1000); set(1, 2, 1000); set(0, 3, 900); set(3, 1, 900); set(1, 3, 500); set(3, 2, 600); set(0, 4, 700); set(4, 1, 700); set(1, 4, 800); set(4, 2, 800);      // the player, a stop, the end; two to choose from
+      Detour o = leastDetour(d, 2); CHECK(o.which == 0 && o.before == 1 && std::fabs(o.extra - 100) < 0.1f); d[1][3] = d[3][2] = 1e6f; o = leastDetour(d, 2); CHECK(o.which == 1 && o.before == 0 && std::fabs(o.extra - 400) < 0.1f); for (auto& a : d) for (float& f : a) f = 1e6f; CHECK(leastDetour({{0, 9, 12}, {9, 0, 4}, {12, 4, 0}}, 1).before == 0); CHECK(leastDetour(d, 2).which == 0 || leastDetour(d, 2).which == -1); }
     { puts("fewer road points for the same line");
       typedef Router::RoadPoint P; std::vector<P> p; auto kept = [&](size_t room, float* off = nullptr) { return Router::thin(p, room, off); };
       for (int i = 0; i < 100; i++) p.push_back({i * 10.f, 0, 0, i > 0 && i < 99, true}); float off = -1; auto k = kept(100, &off); CHECK(k.size() == 100 && off == 0);

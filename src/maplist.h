@@ -13,9 +13,11 @@ bool (*g_mapPan)(void*, const void*);             // null: cannot be held, so no
 
 std::atomic<bool> g_drive{false};               // Auto drive is wanted: drive.h
 
+#include "above.h"
 struct MapList {
     std::vector<Marker> rows;                     // the stops in driving order, the end last
     RECT game{}; uint64_t shown = 0;              // when the map last asked for it
+    HWND window = nullptr;                        // the game's own
     POINT mouse{}; bool down = false, mine = false; uint64_t up = 0;      // mine: the button went down on the list
     int drag = -1, from = -1, to = -1, look = -1; bool away = false;      // the row that is held; a move that is still to be made; a row that was only clicked; the held row has been elsewhere
     float x = -1, y = -1; bool moving = false, moved = false; POINT grab{};      // where it is, in percent of the room there is; being dragged by its title; to be kept
@@ -26,7 +28,7 @@ struct MapList {
     int setting = -1, arrow = 0, change = -1, by = 0; bool restore = false; uint64_t restoreAt = 0;      // the setting that is held, on which arrow; the change to make; the first click on Restore defaults
     bool canUndo = false, undo = false, pen = false; int rename = -1, naming = -1; std::string total;      // something to undo; to be done; the pen is held; the saved route to name, the one that waits for its name
     int typing = -1; std::string typed; bool typedFresh = false;      // the saved route whose name is being typed, and what is there so far
-    std::vector<FindRow> found; int find = -1, foundLast = -1; bool add = false, adds = false;      // the finder: the row that was clicked, on its plus; the kind chosen last; there is a route with room for one more
+    std::vector<FindRow> found; int find = -1, foundLast = -1; bool add = false, adds = false, along = false;      // the finder: the row that was clicked, on its plus; the kind chosen last; there is a route with room for one more; look along the route
     unsigned open = 0; int hang = -1;              // the categories that are open, as long as the game runs; where the top stays after one was clicked, from the top of the game
     std::vector<ListRow> routes; int row = -1, load = -1, erase = -1, ask = -1; uint64_t askAt = 0;      // row: the route that is held; ask: its X was clicked once
     const char* told = ""; uint64_t toldAt = 0;                            // what came of saving
@@ -63,13 +65,14 @@ bool gameInFront(HWND& w) { DWORD front = 0; w = GetForegroundWindow(); GetWindo
 void typeCommit();      // in typing.h
 // Looks at the mouse. True while a press that began on the list lasts, and shortly after: the map must not see it.
 bool listMouse() {
-    HWND w; const uint64_t now = GetTickCount64(); const bool down = gameInFront(w) && (GetAsyncKeyState(VK_LBUTTON) & 0x8000);
+    static uint64_t away; HWND w; const uint64_t now = GetTickCount64(); const bool front = gameInFront(w), down = front && (GetAsyncKeyState(VK_LBUTTON) & 0x8000); if (!front) away = now; const bool wakes = away && now - away < 400;      // the click that gives the game the focus back does nothing in the list
     AcquireSRWLockExclusive(&g_listLock); MapList& l = g_list; GetCursorPos(&l.mouse);
     const bool shown = l.shown && now - l.shown < 250; const RECT r = listRect(l); const LONG left = r.left;
     bool cross; const int spot = listAt(l, cross);
-    if (down && !l.down && shown && l.typing >= 0) { typeCommit(); l.mine = PtInRect(&r, l.mouse); l.cross = l.row = l.setting = l.drag = -1; l.pressed = 0; }      // a click while typing only keeps the name
+    if (down && !l.down && wakes) { l.mine = shown && PtInRect(&r, l.mouse); l.cross = l.row = l.setting = l.drag = -1; l.pressed = 0; }
+    else if (down && !l.down && shown && l.typing >= 0) { typeCommit(); l.mine = PtInRect(&r, l.mouse); l.cross = l.row = l.setting = l.drag = -1; l.pressed = 0; }      // a click while typing only keeps the name
     else if (down && !l.down) {
-        l.mine = shown && PtInRect(&r, l.mouse); const bool real = l.mine && l.view != kViewSettings && (l.view == kViewRoute || spot < int(l.view == kViewFind ? l.found.size() : l.routes.size())); l.cross = real && cross ? spot : -1; l.pressed = l.mine && (spot == kOnButton || spot == kOnClear || spot == kOnUndo || spot == kOnDrive || spot <= kOnTab + kViewFind) ? spot : 0;
+        l.mine = shown && PtInRect(&r, l.mouse); const bool real = l.mine && l.view != kViewSettings && (l.view == kViewRoute || spot < int(l.view == kViewFind ? l.found.size() : l.routes.size())); l.cross = real && cross ? spot : -1; l.pressed = l.mine && (spot == kOnButton || spot == kOnClear || spot == kOnUndo || spot == kOnDrive || spot == kOnNear || (spot == kOnAlong && l.adds) || spot <= kOnTab + kViewFind) ? spot : 0;
         l.setting = l.mine && l.view == kViewSettings && spot >= 0 ? spot : -1; l.arrow = arrowAt(l); if (g_pickInList) { l.setting = -1; stopPicking(); }      // a click ends the wait for a key
         l.row = real && (l.view == kViewSaved || l.view == kViewFind) && spot >= 0 && !cross ? spot : -1; l.pen = penAt(l);
         l.drag = l.mine && l.view == kViewRoute && g_mapPan && l.rows.size() > 1 && spot >= 0 && !cross ? spot : -1; l.away = false;
@@ -90,6 +93,7 @@ bool listMouse() {
             if (l.view == kViewFind && (spot == kOnClear || spot == kOnButton)) l.hang = r.top - l.game.top;      // the place depends on how long the route is
             if (spot == kOnClear) { if (l.rows.size() < 2 || now - l.clearAt < 4000) { l.clear = true; l.clearAt = 0; } else l.clearAt = now; }      // more than one place: only at the second click
             else if (spot == kOnUndo) l.undo = true;
+            else if (spot == kOnNear || spot == kOnAlong) { l.along = spot == kOnAlong; l.hang = r.top - l.game.top; }
             else if (spot == kOnDrive) g_drive = !g_drive;      // begins once the map is closed; a second click takes it back
             else if (spot != kOnButton) { if (l.view != spot - kOnTab) l.hang = -1; l.view = spot - kOnTab; l.ask = -1; l.restoreAt = l.clearAt = 0; }
             else if (l.view != kViewSettings) (l.view == kViewSaved ? l.save : l.sort) = true;
@@ -97,8 +101,8 @@ bool listMouse() {
         }
         l.cross = l.row = l.setting = -1; l.pressed = 0;
     }
-    if (down && !l.down && l.mine && g_mapPan && spot == kOnTitle) { l.moving = true; l.grab = {l.mouse.x - r.left, l.mouse.y - r.top}; }
-    if (down && !l.down && l.mine && g_mapPan && spot == kOnGrip) { l.sizing = true; l.grab = {r.right - l.mouse.x, r.top}; }
+    if (down && !l.down && !wakes && l.mine && g_mapPan && spot == kOnTitle) { l.moving = true; l.grab = {l.mouse.x - r.left, l.mouse.y - r.top}; }
+    if (down && !l.down && !wakes && l.mine && g_mapPan && spot == kOnGrip) { l.sizing = true; l.grab = {r.right - l.mouse.x, r.top}; }
     const bool sized = l.sizing && shown; if (sized) { const float to = float(l.mouse.x + l.grab.x - r.left) / (kListWidth * routeScale(l) / l.size), now_ = std::fmax(kListSmall, std::fmin(kListLarge, to)); if (std::fabs(now_ - l.size) * kListWidth >= 1) { l.size = now_; l.moved = true; } }
     if ((l.moving || (sized && l.moved)) && shown) {      // resizing keeps the corner at the top left, as long as there is room
         const RECT r = listRect(l); const int w = l.game.right - l.game.left - int(kListWidth * routeScale(l)), base = int(listHeight(l.rows.size(), !l.rows.empty()) * routeScale(l)), h = l.game.bottom - l.game.top - base; auto part = [](int at, int room) { const float f = room > 0 ? 100.f * at / room : 0; return f < 0 ? 0 : f > 100 ? 100 : f; };
@@ -199,6 +203,7 @@ void useShortest(const std::vector<Marker>& rows) {      // the map's part, once
     AcquireSRWLockExclusive(&g_sortLock); g_sortSaid = GetTickCount64(); g_sortBest = same; ReleaseSRWLockExclusive(&g_sortLock);
 }
 
+#include "fit.h"
 std::string farText(float d) { char t[24]; if (d < 995) snprintf(t, sizeof t, "%d m", int(d / 10 + 0.5f) * 10); else snprintf(t, sizeof t, "%.1f km", d / 1000); return t; }
 DWORD WINAPI listThread(void*) {
     HINSTANCE self; GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&listThread), &self);
@@ -208,8 +213,8 @@ DWORD WINAPI listThread(void*) {
     HDC dc = CreateCompatibleDC(nullptr); HBITMAP bitmap = nullptr; uint32_t* bits = nullptr; int bw = 0, bh = 0; bool visible = false; std::string last;
     while (!g_listStop) {
         MSG m; while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
-        AcquireSRWLockShared(&g_listLock); const MapList l = g_list; ReleaseSRWLockShared(&g_listLock);
-        HWND game; const bool show = l.shown && GetTickCount64() - l.shown < 250 && gameInFront(game);
+        AcquireSRWLockShared(&g_listLock); MapList l = g_list; ReleaseSRWLockShared(&g_listLock);
+        HWND game; const bool front = gameInFront(game), show = l.shown && GetTickCount64() - l.shown < (front ? 250 : 1000) && (front || gameWindowSeen(l.window)); if (!front) { game = l.window; l.mouse = {-30000, -30000}; }      // the pointer is another program's
         if (!show) { if (visible) ShowWindow(w, SW_HIDE); visible = false; last.clear(); Sleep(30); continue; }
         const RECT r = listRect(l); const int width = r.right - r.left, height = r.bottom - r.top; if (width < 50 || height < 20) { Sleep(30); continue; }
         ListPicture p; p.scale = listScale(l); p.dragging = l.drag >= 0; const int target = p.dragging ? listRow(l) : -1; bool cross; const int spot = listAt(l, cross);
@@ -228,9 +233,9 @@ DWORD WINAPI listThread(void*) {
             else if (p.marked >= 0 && p.marked < int(ids.size())) { const int i = ids[p.marked]; p.help = i >= kGroupRow ? kSettingGroups[i - kGroupRow].help : kSettingRows[i].help; if (p.rows[p.marked].kind == 'n' || p.rows[p.marked].kind == 'c') p.arrow = arrowAt(l); }
             key += p.help + std::to_string(p.arrow); for (const ListRow& q : p.rows) key += "|" + q.name + q.far_ + (q.on ? "+" : "-");
         } else if (l.view == kViewFind) {         // the kinds, and under the pointer the name of the place it would be
-            p.adds = l.adds; for (const FindRow& f : l.found) { ListRow q; q.name = int(p.rows.size()) == p.marked && !f.place.empty() ? f.place : kPlaceKinds[f.kind].name; q.look = f.look; q.colour = f.look.back; q.on = f.none; q.far_ = f.none ? "in route" : !l.known ? "" : farText(f.far_); p.rows.push_back(q); }
+            p.adds = l.adds; p.along = l.along && l.adds; p.looking = spot == kOnNear ? 1 : spot == kOnAlong ? 2 : 0; for (const FindRow& f : l.found) { ListRow q; q.name = int(p.rows.size()) == p.marked && !f.place.empty() ? f.place : kPlaceKinds[f.kind].name; q.look = f.look; q.colour = f.look.back; q.on = f.none; q.far_ = f.away ? "not close" : f.none ? "in route" : p.along ? farText(f.far_) + " off" : !l.known ? "" : farText(f.far_); p.rows.push_back(q); }
             p.more = p.marked >= 0 && p.marked < int(l.found.size()) && l.found[p.marked].kind == l.foundLast && !l.found[p.marked].none; if (p.rows.empty()) p.rows.push_back({l.off ? "GPS Tools is switched off" : "Nothing discovered yet", "", 0, false});
-            key += std::to_string(p.adds) + std::to_string(p.more); for (const ListRow& q : p.rows) key += "|" + q.name + q.far_ + std::to_string(q.look.sprite);
+            key += std::to_string(p.adds) + std::to_string(p.more) + std::to_string(p.along) + std::to_string(p.looking); for (const ListRow& q : p.rows) key += "|" + q.name + q.far_ + std::to_string(q.look.sprite);
         } else if (l.view == kViewSaved) { p.rows = l.routes; if (p.rows.empty()) p.rows.push_back({l.off ? "GPS Tools is switched off" : l.here ? "Nothing saved yet" : "No saved routes", "", 0, false}); if (l.ask >= 0 && l.ask < int(p.rows.size()) && GetTickCount64() - l.askAt < 4000) p.rows[l.ask].name = "Delete? Click the X again"; if (l.naming >= 0 && l.naming < int(l.routes.size()) && l.naming != l.ask) { p.rows[l.naming].name = "Close the map to type a name"; } if (l.typing >= 0 && l.typing < int(l.routes.size())) { p.typing = l.typing; p.fresh = l.typedFresh; p.rows[p.typing].name = l.typed; p.caret = GetTickCount64() / 500 % 2 == 0; } key += "t" + std::to_string(p.typing) + std::to_string(p.fresh) + std::to_string(p.caret); for (const ListRow& q : p.rows) key += "|" + q.name + q.far_; }
         else for (const Marker& k : movedRow(l.rows, l.drag, target)) {
             ListRow q; const std::string place = nameOf(k.x, k.y, k.poi); q.name = place.empty() ? k.handle ? "Stop " + std::to_string(k.n) : "End" : (k.handle ? std::to_string(k.n) + ". " : "") + place; q.ring = k.poi; const uint32_t tint = tintOf(k.handle, k.n); q.colour = tint ? tint & 0xFFFFFF : 0xCDE822; if (k.poi) q.look = lookOf(k.handle);
@@ -247,8 +252,8 @@ DWORD WINAPI listThread(void*) {
             paintList(dc, bits, width, height, p); POINT to{r.left, r.top}, zero{0, 0}; SIZE size{width, height}; BLENDFUNCTION f{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
             UpdateLayeredWindow(w, nullptr, &to, &size, dc, &zero, 0, &f, ULW_ALPHA); last = key;
         }
-        if (!visible) { SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); visible = true; }
-        Sleep(12);
+        placeOverGame(w, game, front); visible = true;
+        Sleep(front ? 12 : 30);
     }
     DestroyWindow(w); DeleteDC(dc); if (bitmap) DeleteObject(bitmap); UnregisterClassW(c.lpszClassName, self); return 0;
 }
@@ -258,23 +263,24 @@ bool listFrame() {
     AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.mapList, off = !g_cfg.enabled; const float atX = g_cfg.mapListX, atY = g_cfg.mapListY, size = g_cfg.mapListSize / 100; ReleaseSRWLockShared(&g_cfgLock);
     std::vector<Marker> rows; if (!off) rows = stopsNow(); float end[3]; HWND w; RECT c{}; POINT o{0, 0};
     const bool usable = on && g_stopsWork && !g_base[kMissionFlag], there = usable && !off && waypointAt(end); if (usable) readRoutes();
-    const bool stops = !rows.empty() || there, show = usable && (!stops || there) && gameInFront(w) && GetClientRect(w, &c) && ClientToScreen(w, &o) && c.bottom >= 400;
+    static HWND window; const bool front = gameInFront(w); if (front) window = w; else w = gameWindowSeen(window) ? window : nullptr;      // without the focus the list stays, but nothing in it is clicked
+    const bool stops = !rows.empty() || there, show = usable && (!stops || there) && w && GetClientRect(w, &c) && ClientToScreen(w, &o) && c.bottom >= 400;
     std::vector<Marker> here = rows; if (show && there) here.push_back({0, end[0], end[1], waypointPoi() != 0, end[2], 0});      // what can be saved, also a waypoint alone
     if (show) OffsetRect(&c, o.x, o.y);
     if (show && stops) { const uint32_t icon = waypointPoi(); for (const Marker& m : rows) findName(m.x, m.y, m.poi ? m.handle : 0); findName(end[0], end[1], icon); rows.push_back({0, end[0], end[1], icon != 0, end[2], 0}); }
     std::vector<ListRow> routes; if (!off) for (const SavedRoute& r : g_routes) if (routes.size() < kMostRoutes) { const size_t n = r.places.size() - 1; routes.push_back({r.name, n ? std::to_string(n) + (n == 1 ? " stop" : " stops") : "no stops", 0, false}); }
     AcquireSRWLockShared(&g_playerLock); const Player me = g_player; ReleaseSRWLockShared(&g_playerLock);
-    static uint64_t frame; const uint64_t now_ = GetTickCount64(); const bool opened = now_ - frame > 1000; frame = now_; if (show) { findFrame(here, opened); if (!findBusy()) undoFrame(here, opened); }
-    std::vector<FindRow> found; AcquireSRWLockShared(&g_listLock); const bool finder = g_list.view == kViewFind; ReleaseSRWLockShared(&g_listLock); if (show && !off && finder && me.n) found = findRows(here, me.pos);
+    static uint64_t frame; const uint64_t now_ = GetTickCount64(); const bool opened = now_ - frame > 1000; frame = now_; if (show) { findFrame(here, opened); if (!findBusy() && !fitBusy()) undoFrame(here, opened); }
+    std::vector<FindRow> found; AcquireSRWLockShared(&g_listLock); const bool finder = g_list.view == kViewFind, along = g_list.along && there && here.size() <= kMaxStops; ReleaseSRWLockShared(&g_listLock); if (show && !off && finder && me.n) found = along ? alongRows(here, me.pos) : findRows(here, me.pos);
     std::string total; { float metres, seconds; bool more; if (show && stops && tripLeft(end, rows.size() - 1, me.n ? me.pos : nullptr, metres, seconds, more)) total = tripText(metres, seconds, more); }
     int naming = -1; for (size_t i = 0; i < routes.size(); i++) if (nameWaits(g_routes[i])) naming = int(i);
     int typing = -1; std::string typed; bool fresh = false; const bool kept = typedFrame(); if (show && !off) for (size_t i = 0; i < routes.size(); i++) if (typing < 0 && typingNow(&g_routes[i], &typed, &fresh)) typing = int(i);
     AcquireSRWLockExclusive(&g_listLock); if (!kept) { g_list.told = "Could not save the name"; g_list.toldAt = GetTickCount64(); } if (typing >= 0) g_list.view = kViewSaved; g_list.typing = typing; g_list.typed = typed; g_list.typedFresh = fresh; g_list.canUndo = show && !g_undo.past.empty(); g_list.total = total; g_list.naming = naming; if (found.size() != g_list.found.size()) g_list.row = g_list.view == kViewFind ? -1 : g_list.row; g_list.found = found; g_list.foundLast = g_find.last; g_list.adds = there && here.size() <= kMaxStops; if (rows.size() != g_list.rows.size()) { g_list.drag = g_list.cross = -1; g_list.clearAt = 0; }
     if (!g_list.moving && !g_list.sizing && !g_list.moved) { g_list.x = atX; g_list.y = atY; g_list.size = size; }
     if (show) { const uint64_t now = GetTickCount64(); if (now - g_list.seen > 1000) { g_list.view = kViewRoute; g_list.hang = -1; g_list.restoreAt = g_list.clearAt = 0; } g_list.seen = now; g_list.off = off; if (routes.size() != g_list.routes.size()) g_list.ask = g_list.row = -1; g_list.routes = routes; g_list.here = there; }      // an opened map begins with the route
-    g_list.shown = show ? GetTickCount64() : 0; if (show) { g_list.rows = rows; g_list.game = c; g_list.known = me.n != 0; memcpy(g_list.me, me.pos, 8); } ReleaseSRWLockExclusive(&g_listLock);
+    g_list.shown = show ? GetTickCount64() : 0; if (show) { g_list.rows = rows; g_list.game = c; g_list.window = w; g_list.known = me.n != 0; memcpy(g_list.me, me.pos, 8); } ReleaseSRWLockExclusive(&g_listLock);
     if (show && !g_listThread) g_listThread = CreateThread(nullptr, 0, listThread, nullptr, 0, nullptr);
-    const bool hold = listMouse(); AcquireSRWLockExclusive(&g_listLock); const int from = g_list.from, to = g_list.to, look = g_list.look, gone = g_list.remove, load = g_list.load, erase = g_list.erase; const bool sort = g_list.sort, clear = g_list.clear, save = g_list.save, undo = g_list.undo, restore = g_list.restore; const int set = g_list.change, by = g_list.by; g_list.change = -1; g_list.restore = false; if (g_pickInList && (!show || g_list.view != kViewSettings)) stopPicking(); g_list.from = g_list.to = g_list.look = g_list.remove = g_list.load = g_list.erase = -1; const int find = g_list.find; const bool add = g_list.add; g_list.find = -1; const int rename = g_list.rename; g_list.rename = -1; g_list.sort = g_list.clear = g_list.save = g_list.undo = false;
+    const bool hold = listMouse(); AcquireSRWLockExclusive(&g_listLock); const int from = g_list.from, to = g_list.to, look = g_list.look, gone = g_list.remove, load = g_list.load, erase = g_list.erase; const bool sort = g_list.sort, clear = g_list.clear, save = g_list.save, undo = g_list.undo, restore = g_list.restore; const int set = g_list.change, by = g_list.by; g_list.change = -1; g_list.restore = false; if (g_pickInList && (!show || !front || g_list.view != kViewSettings)) stopPicking(); g_list.from = g_list.to = g_list.look = g_list.remove = g_list.load = g_list.erase = -1; const int find = g_list.find; const bool add = g_list.add; g_list.find = -1; const int rename = g_list.rename; g_list.rename = -1; g_list.sort = g_list.clear = g_list.save = g_list.undo = false;
     const bool keep = g_list.moved && !g_list.moving && !g_list.sizing; const float x = g_list.x, y = g_list.y, wide = std::round(g_list.size * 100); if (keep) g_list.moved = false; ReleaseSRWLockExclusive(&g_listLock);
     if (keep) change([&](Config& c) { c.mapListX = x; c.mapListY = y; c.mapListSize = wide; });          // saved once the map is closed
     if (show && (save || erase >= 0 || (load >= 0 && load < int(g_routes.size())))) {
@@ -282,7 +288,7 @@ bool listFrame() {
         AcquireSRWLockExclusive(&g_listLock); if (save) { g_list.told = told; g_list.toldAt = GetTickCount64(); } if (back) g_list.view = kViewRoute; ReleaseSRWLockExclusive(&g_listLock); return hold;
     }
     if (show && rename >= 0 && rename < int(g_routes.size())) nameRoute(g_routes[rename]);
-    if (show && find >= 0 && find < int(found.size())) { if (!found[find].none && !findBusy()) findPlace(found[find].kind, add && there, here, me.pos); else if (found[find].none) lookAt(found[find].x, found[find].y); return hold; }
+    if (show && find >= 0 && find < int(found.size())) { if (!found[find].none && !findBusy()) along ? findAlong(found[find].kind, here, me.pos) : findPlace(found[find].kind, add && there, here, me.pos); else if (found[find].none) lookAt(found[find].x, found[find].y); return hold; }
     if (show && undo) { undoLast(here.size()); return hold; }
     if (show && restore) settingsBack(); else if (show && set >= 0 && by) stepSetting(set, by);
     if (show && g_pickInList) { g_pickInList = GetTickCount64(); pickKey([&](int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; }); }

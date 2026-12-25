@@ -3,13 +3,15 @@
 // Included by maplist.h only. All of it runs in the map's own update, but for nearestByRoad: that needs the roads, so the route search does it.
 #pragma once
 #include "findlist.h"
+#include "along.h"
 
 constexpr uint32_t kHidden = 0xB946AEF0;          // joaat("BLIP_MODIFIER_HIDDEN"): the game has the icon but does not show it
+constexpr float kAlongFar = 750;                  // so many metres beside the route is still along it
 constexpr size_t kFindBest = 5;                   // so many of the nearest as the crow flies are measured by road
-struct FoundPlace { int kind; Marker at; IconLook look; };
-struct FindRow { int kind; std::string place; float x, y, far_; IconLook look; bool none; };      // none: the route goes there already, there is nothing to add
-struct { std::vector<FoundPlace> all; std::vector<uint32_t> tried, chosen; std::vector<Marker> asked; SavedRoute route; int last = -1; uint64_t next = 0, since = 0; } g_find;      // tried: chosen before, a click goes on to the next one; chosen: by the finder, of any kind, since the map was opened
-SRWLOCK g_findLock = SRWLOCK_INIT; std::vector<Marker> g_findAsked; int g_findAnswer = -1;      // guarded by the lock: for the search, and its answer
+struct FoundPlace { int kind; Marker at; IconLook look; Beside by = {1e9f, 0}; };
+struct FindRow { int kind; std::string place; float x, y, far_; IconLook look; bool none; bool away = false; };      // none: the route goes there already, there is nothing to add; away: along the route there is none, this is the one that comes closest
+struct { std::vector<FoundPlace> all; std::vector<uint32_t> tried, chosen; std::vector<Marker> asked; SavedRoute route; int last = -1; uint64_t next = 0, since = 0, line = 0; bool along = false, drawn = false; size_t before = 0; SavedRoute lineOf; } g_find;      // tried: chosen before, a click goes on to the next one; chosen: by the finder, of any kind, since the map was opened
+SRWLOCK g_findLock = SRWLOCK_INIT; std::vector<Marker> g_findAsked; std::vector<Marker> g_findRoute; size_t g_findBefore; int g_findAnswer = -1;      // guarded by the lock: for the search, and its answer
 
 // An icon that is there because of another mod: it has a name, but not one of the game's. Missions, strangers and activities whose texts are not loaded now have a title elsewhere, or a picture that says so.
 bool addedByMod(const uint8_t* icon, uint32_t handle) {
@@ -35,6 +37,29 @@ void readPlaces() {                               // twice a second, while the f
         if (kind < 0) { if (!addedByMod(p, h)) continue; kind = int(kPlaceKinds.size()) - 1; }
         g_find.all.push_back({kind, {h, x, y, true, at<float>(p, kIconPos + 8), 0}, {at<uint32_t>(p, kIconPicture), at<uint32_t>(p, kIconPaint) & 0xFFFFFF, at<uint32_t>(p, kIconPaint + 4) & 0xFFFFFF}});
     }
+}
+// Along the route: how far every place is beside the line. That is the game's own route line; when there is none, on foot or while it is made, straight from stop to stop.
+void placesBeside(const std::vector<Marker>& here, const float me[2]) {
+    SavedRoute is; for (const Marker& m : here) is.places.push_back({m.x, m.y, m.z, m.poi}); if (g_find.line == g_find.next && sameRoute(is, g_find.lineOf)) return;      // once for every time the places are read
+    g_find.line = g_find.next; g_find.lineOf = is; std::vector<Dir> p;
+    const uint8_t* m = at<const uint8_t*>(g_base, kGpsManager); const uint8_t* slot = m ? at<const uint8_t*>(m, 0x30) : nullptr;
+    if (slot && slot[kSlotType] == 4) {
+        const uint32_t n = at<uint32_t>(slot, 0x10); std::vector<float> q; if (n >= 2 && n <= 2560) { q.resize(size_t(n) * 4); memcpy(q.data(), slot + 0xA0, q.size() * 4); }
+        const bool whole = q.size() && at<uint32_t>(slot, 0x10) == n && !memcmp(q.data(), slot + 0xA0, 16) && (n == 2560 || std::hypot(q[n * 4 - 4] - here.back().x, q[n * 4 - 3] - here.back().y) < 300);
+        if (whole) for (uint32_t i = 0; i < n; i++) { if (!std::isfinite(q[i * 4]) || !std::isfinite(q[i * 4 + 1])) { p.clear(); break; } p.push_back({q[i * 4], q[i * 4 + 1]}); }
+    }
+    g_find.drawn = !p.empty(); if (p.empty()) { p.push_back({me[0], me[1]}); for (const Marker& o : here) p.push_back({o.x, o.y}); }
+    const RouteLine line(p); for (FoundPlace& f : g_find.all) f.by = line.beside(f.at.x, f.at.y);
+}
+bool alongFits(const FoundPlace& f) { return f.by.off < (g_find.drawn ? kAlongFar : 2 * kAlongFar); }
+bool inRoute(const FoundPlace& f, const std::vector<Marker>& here) { for (const Marker& m : here) if (std::hypot(m.x - f.at.x, m.y - f.at.y) < 3) return true; return false; }
+std::vector<FindRow> alongRows(const std::vector<Marker>& here, const float me[2]) {
+    readPlaces(); placesBeside(here, me); std::vector<FindRow> rows;
+    for (int k = 0; k < int(kPlaceKinds.size()); k++) {
+        const FoundPlace *best = nullptr, *is = nullptr; for (const FoundPlace& f : g_find.all) if (f.kind == k) { if (inRoute(f, here)) { is = &f; continue; } if (!best || f.by.off < best->by.off) best = &f; }
+        if (const FoundPlace* f = is ? is : best) rows.push_back({k, findName(f->at.x, f->at.y, f->at.handle), f->at.x, f->at.y, is ? 0 : f->by.off, f->look, is || !alongFits(*f), !is && !alongFits(*f)});
+    }
+    return rows;
 }
 // Of one kind, the nearest first; without the places of the route, and without the ones that were tried while there are others.
 std::vector<FoundPlace> nearestOf(int kind, const std::vector<Marker>& here, const float me[2]) {
@@ -70,12 +95,31 @@ void findPlace(int kind, bool add, const std::vector<Marker>& here, const float 
     if (v.size() > kFindBest) v.resize(kFindBest);
     g_find.asked.clear(); for (const FoundPlace& f : v) g_find.asked.push_back(f.at);
     const Marker& m = v[0].at; g_find.route = {kPlaceKinds[kind].name, {{m.x, m.y, m.z, true}}}; if (add) for (const Marker& o : here) g_find.route.places.push_back({o.x, o.y, o.z, o.poi});
-    AcquireSRWLockExclusive(&g_findLock); g_findAsked = g_find.asked; g_findAnswer = -1; ReleaseSRWLockExclusive(&g_findLock);
+    AcquireSRWLockExclusive(&g_findLock); g_findAsked = g_find.asked; g_findRoute.clear(); g_findAnswer = -1; ReleaseSRWLockExclusive(&g_findLock); g_find.along = false;
     if (loadRoute(g_find.route, add ? "nearest place added as the first stop" : "nearest place found")) g_find.since = GetTickCount64();
+}
+// The same along the route: in between the stops, where it lies on the way.
+void findAlong(int kind, const std::vector<Marker>& here, const float me[2]) {
+    readPlaces(); placesBeside(here, me); if (here.empty() || here.size() > kMaxStops) return;
+    std::vector<FoundPlace> v; for (const FoundPlace& f : g_find.all) if (f.kind == kind && alongFits(f) && !inRoute(f, here)) v.push_back(f);
+    if (v.empty()) return;
+    std::sort(v.begin(), v.end(), [](const FoundPlace& a, const FoundPlace& b) { return a.by.off < b.by.off; }); if (v.size() > kFindBest) v.resize(kFindBest);
+    std::vector<Dir> p{{me[0], me[1]}}, route; for (const Marker& o : here) { p.push_back({o.x, o.y}); route.push_back({o.x, o.y}); }
+    const uint8_t* m = at<const uint8_t*>(g_base, kGpsManager); const uint8_t* slot = m ? at<const uint8_t*>(m, 0x30) : nullptr; if (g_find.drawn && slot) { const uint32_t n = std::min<uint32_t>(2560, at<uint32_t>(slot, 0x10)); if (n >= 2) { p.clear(); for (uint32_t i = 0; i < n; i++) p.push_back({at<float>(slot, 0xA0 + i * 16), at<float>(slot, 0xA4 + i * 16)}); } }
+    g_find.last = -1; g_find.tried.clear(); g_find.asked.clear(); for (const FoundPlace& f : v) g_find.asked.push_back(f.at);
+    g_find.before = RouteLine(p).turnOf(v[0].by.along, route); g_find.route = {kPlaceKinds[kind].name, {}}; for (const Marker& o : here) g_find.route.places.push_back({o.x, o.y, o.z, o.poi});
+    const Marker& a = v[0].at; g_find.route.places.insert(g_find.route.places.begin() + g_find.before, {a.x, a.y, a.z, true}); g_find.along = true;
+    AcquireSRWLockExclusive(&g_findLock); g_findAsked = g_find.asked; g_findRoute = here; g_findBefore = g_find.before; g_findAnswer = -1; ReleaseSRWLockExclusive(&g_findLock);
+    if (loadRoute(g_find.route, "place along the route added")) g_find.since = GetTickCount64();
 }
 // The search's part. `from`: where the player is.
 void nearestByRoad(World& w, const float from[2]) {
-    AcquireSRWLockExclusive(&g_findLock); std::vector<Marker> v; if (g_findAnswer < 0) v = g_findAsked; ReleaseSRWLockExclusive(&g_findLock); if (v.empty()) return;
+    AcquireSRWLockExclusive(&g_findLock); std::vector<Marker> v; if (g_findAnswer < 0) v = g_findAsked; const std::vector<Marker> route = g_findRoute; ReleaseSRWLockExclusive(&g_findLock); if (v.empty()) return;
+    if (!route.empty()) {
+        std::vector<Dir> all{{from[0], from[1]}}; for (const Marker& m : route) all.push_back({m.x, m.y}); for (const Marker& m : v) all.push_back({m.x, m.y});
+        const Detour o = leastDetour(Router::roadLengths(w, all), route.size()); if (o.which >= 0) say("GpsTools: number %d of the %zu places along the route is the least detour, %.0f m, before place %zu of %zu", o.which + 1, v.size(), o.extra, o.before + 1, route.size());
+        AcquireSRWLockExclusive(&g_findLock); if (g_findAsked.size() == v.size() && g_findAsked[0] == v[0] && g_findRoute.size() == route.size()) { g_findAnswer = std::max(0, o.which); if (o.which >= 0) g_findBefore = o.before; } ReleaseSRWLockExclusive(&g_findLock); return;
+    }
     int best = 0; std::vector<Dir> places{{from[0], from[1]}}; for (const Marker& m : v) places.push_back({m.x, m.y});
     if (v.size() > 1) { const auto d = Router::roadLengths(w, places, 1); for (int i = 1; i < int(v.size()); i++) if (d[0][i + 1] < d[0][best + 1] - 50) best = i; say("GpsTools: number %d of the %zu nearest places is the nearest by road, %.0f m; the first is %.0f m", best + 1, v.size(), d[0][best + 1], d[0][1]); }
     AcquireSRWLockExclusive(&g_findLock); if (g_findAsked.size() == v.size() && g_findAsked[0] == v[0]) g_findAnswer = best; ReleaseSRWLockExclusive(&g_findLock);
@@ -84,9 +128,10 @@ void lookAt(float x, float y);
 void findFrame(const std::vector<Marker>& here, bool opened) {      // takes the answer
     if (opened) { g_find.tried.clear(); g_find.chosen.clear(); g_find.last = -1; g_find.next = 0; g_find.since = 0; }
     if (!g_find.since) return;
-    AcquireSRWLockShared(&g_findLock); const int answer = g_findAnswer; ReleaseSRWLockShared(&g_findLock); if (answer < 0 && GetTickCount64() - g_find.since < 1500) return;
+    AcquireSRWLockShared(&g_findLock); const int answer = g_findAnswer; const size_t before = g_findBefore; ReleaseSRWLockShared(&g_findLock); if (answer < 0 && GetTickCount64() - g_find.since < 1500) return;
     AcquireSRWLockExclusive(&g_findLock); g_findAsked.clear(); ReleaseSRWLockExclusive(&g_findLock); g_find.since = 0;
     SavedRoute is; for (const Marker& m : here) is.places.push_back({m.x, m.y, m.z, m.poi}); if (!sameRoute(is, g_find.route)) return;      // changed by the player in the meantime
-    const Marker m = g_find.asked[answer > 0 ? answer : 0]; if (answer > 0) { g_find.route.places[0] = {m.x, m.y, m.z, true}; loadRoute(g_find.route, "another one is nearer by road"); }
+    const Marker m = g_find.asked[answer > 0 ? answer : 0]; if (g_find.along) { if (answer > 0 || (answer == 0 && before != g_find.before)) { auto& v = g_find.route.places; v.erase(v.begin() + g_find.before); v.insert(v.begin() + std::min(before, v.size() - 1), {m.x, m.y, m.z, true}); loadRoute(g_find.route, "this one is less of a detour"); } }
+    else if (answer > 0) { g_find.route.places[0] = {m.x, m.y, m.z, true}; loadRoute(g_find.route, "another one is nearer by road"); }
     g_find.tried.push_back(m.handle); g_find.chosen.push_back(m.handle); lookAt(m.x, m.y);
 }

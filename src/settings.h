@@ -301,7 +301,7 @@ void addMenuPage(const Config& c) {
     bad += 0 != m->addList(id, "Style", "Balanced: fewer corners without big detours. Fewest corners: longer routes. Mostly highway: goes out of its way for highways. Your current route is redrawn. Custom: you changed the numbers below.",
                            kStyleNames, kCustom + 1, g_styleShown, onStyle, nullptr, &g_rowStyle);
     heading("Routes with stops");
-    bad += 0 != m->addToggle(id, "Hold a key to add a stop", "On: a click with the stop key held, or a long press on a controller, adds a stop; a normal one starts a new route. Off: every click adds a stop. Click a stop to remove it. Default off.", c.holdKey, onHold, nullptr, &g_rowHold);
+    bad += 0 != m->addToggle(id, "Hold a key to add a stop", "On: only a click with the stop key held, or a long press, adds a stop. Off: every click does. A long press, by mouse or controller, adds it where it fits best. Click a stop to remove it. Default off.", c.holdKey, onHold, nullptr, &g_rowHold);
     if (m->size >= sizeof(MenuExt)) {
         bad += 0 != m->addText(id, "Stop key", keyName(c.stopKey).c_str(), &g_rowStopKey);
         bad += 0 != m->addAction(id, "Change the stop key", "Select this, then press the key you want to hold on the map. Esc cancels. Keys that the game uses are refused.", onPickStopKey, nullptr, &row);

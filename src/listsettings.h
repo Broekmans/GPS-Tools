@@ -11,7 +11,7 @@ const Setting kSettingRows[kSettings] = {
     {"Prefer highways", "How many extra corners one kilometre of highway is worth.", 'n'},
     {"Longest detour", "Never longer than this many times the game's own route.", 'n'},
     {"Longest vs straight line", "At most this many times the straight-line distance. Lower gives shorter routes.", 'n'},
-    {"Hold a key to add a stop", "Off: every click on the map adds a stop. On: only with the stop key, or a long press on a controller.", 't'},
+    {"Hold a key to add a stop", "Off: every click on the map adds a stop. On: only with the stop key, or a long press.", 't'},
     {"Stop key", "The key to hold while you click on the map. Click here to change it.", 'k'},
     {"Switch key", "Switches between GPS Tools and the game's route. Click here to change it.", 'k'},
     {"Stop list on screen", "Your stops at the bottom right of the screen while you drive.", 'c'},
