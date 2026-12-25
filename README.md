@@ -19,7 +19,11 @@ GPS Tools only works on **your own waypoint**. Missions, cutscenes and other scr
 - **Shortest route** puts your stops in the order with the least driving.
 - Stops are ticked off as you pass them, also when you reach a later one first.
 
+![Four places clicked on the map, the route grows past each of them](docs/images/stops.gif)
+
 ![The same four places: 4.9 km in the order they were added, 3.7 km after Shortest route](docs/images/shortest.jpg)
+
+![One click on Shortest route changes the order of the stops](docs/images/shortest.gif)
 
 ### Smoother routes
 ![The same trip: 7.1 corners on the game's route, 4.0 with GPS Tools](docs/images/compare.jpg)
@@ -44,6 +48,10 @@ When the police lose sight of you, they search in a red circle on the map. After
 
 ![Dragging The Vault above Bayside Apartment changes the route from 4.9 km to 3.7 km](docs/images/reorder.jpg)
 
+![A stop dragged to another place in the list](docs/images/reorder.gif)
+
+![A saved route loaded with one click](docs/images/saved.gif)
+
 ### A line in the colours of your stops
 ![A route on the map with each part in the colour of its stop](docs/images/map.jpg)
 
@@ -53,6 +61,8 @@ Each part of the route has the colour of the stop or map icon it leads to. You c
 ![A solid green line on the road](docs/images/road.jpg)
 
 Arrows, large arrows, dashes or a solid line lie on the road ahead of you, with a glow in the same colour that you can turn down or off.
+
+![Driving along a green line, then a yellow one for the next stop](docs/images/road.gif)
 
 ### Stops on your screen
 ![The list of stops, the minimap and arrows on the road while driving](docs/images/drive.jpg)
