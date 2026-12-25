@@ -1,0 +1,133 @@
+// Draws the list of stops for the open map in the style of the game's own map screen: slate panels, white text, a pink accent.
+// Only GDI and no game in here, so test/list_picture.cpp can draw it too.
+#pragma once
+#include <windows.h>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <vector>
+#include "iconart.h"
+
+constexpr int kListWidth = 360, kListHead = 42, kListRow = 32, kSettingRow = 28, kListHelp = 40, kListTabs = 48, kListAction = 36, kListEdge = 40, kListCross = 34;      // on a screen 1080 high; cross: the width of the X at the right of a row
+enum { kViewRoute, kViewSaved, kViewSettings };
+struct ListRow { std::string name, far_; uint32_t colour; bool ring; char kind = 0; bool on = false; IconLook look = {}; };           // colour 0xBBGGRR; kind: of a setting, h: a category, on: its switch, or open; look: of the map icon it is on
+struct ListPicture {
+    std::vector<ListRow> rows; int marked = -1;   // the row under the pointer or being dragged
+    bool dragging = false, cross = false;         // cross: the pointer is on the X of the marked row
+    int view = kViewRoute, title = 0, button = 0; // title: 1 the pointer is on it, 2 the window is being moved; the button: 1 the pointer is on it, 2 held down
+    int grip = 0;                                 // 1: the pointer is on the corner, 2: the window is being resized
+    int tab = -1, arrow = 0;                      // the tab the pointer is on; the arrow of the marked setting: -1 or 1
+    std::string clear; int clearing = 0;          // what the button that removes the route says, in the route's view only; like `button`
+    std::string say = "Shortest route", saved = "Saved", help;      // what the button says, empty: no button; the middle tab; what the marked setting does
+    float scale = 1; int px = -1, py = -1;        // the pointer
+};
+inline int rowHeight(int view) { return view == kViewSettings ? kSettingRow : kListRow; }
+inline int listHeight(size_t rows, bool action = true, int view = kViewRoute) { return kListHead + int(rows) * rowHeight(view) + (view == kViewSettings ? kListHelp : 0) + (action ? kListAction : 0) + kListTabs; }
+constexpr float kListSmall = 0.7f, kListLarge = 1.4f;      // how far the window can be resized; the settings stay smaller when they would not fit on the screen
+constexpr int kListGrip = 16;                    // the corner at the bottom right that resizes it
+enum { kOnNothing = -1, kOnTitle = -2, kOnButton = -3, kOnGrip = -4, kOnClear = -5, kOnTab = -10 };                          // or a row; kOnTab + the view
+inline int settingArrow(float x) { return x >= 186 && x < 214 ? -1 : x >= kListWidth - 34 ? 1 : 0; }      // which arrow of a setting is there
+// What is at a place in the window, both in pixels of a screen 1080 high.
+inline int listSpot(float x, float y, size_t rows, bool& cross, bool action, int view) {
+    const int h = listHeight(rows, action, view); cross = false; if (x < 0 || y < 0 || x >= kListWidth || y >= h) return kOnNothing;
+    if (y < kListHead) return kOnTitle;
+    if (x >= kListWidth - kListGrip && y >= h - kListGrip) return kOnGrip;
+    const int row = int((y - kListHead) / rowHeight(view)); if (row < int(rows)) { cross = view != kViewSettings && x >= kListWidth - kListCross; return row; }
+    if (x < 10 || x >= kListWidth - 10) return kOnNothing;
+    if (y >= h - kListTabs + 4 && y < h - 8) return kOnTab + std::min(2, int((x - 10) * 3 / (kListWidth - 20)));
+    if (!action || y < h - kListTabs - 30 || y >= h - kListTabs) return kOnNothing;
+    return view != kViewRoute || (rows > 1 && x < kListWidth / 2) ? kOnButton : kOnClear;      // the route's own: shortest and clear, for one place only the last
+}
+
+// 32-bit pixels, premultiplied, top row first.
+inline void paintList(HDC dc, uint32_t* bits, int w, int h, const ListPicture& p) {
+    const float s = p.scale; const uint32_t back = 0x1F252E, head = 0x181D25, light = 0x3A424E, pink = 0xE299B8, line = 0x333B46;      // 0xRRGGBB
+    auto rgb = [](uint32_t bgr) { return (bgr & 0xFF) << 16 | (bgr & 0xFF00) | (bgr >> 16 & 0xFF); };
+    auto px = [&](float v) { return int(std::lround(v * s)); };
+    auto mix = [&](int x, int y, uint32_t colour, float a) {
+        if (x < 0 || y < 0 || x >= w || y >= h || a <= 0) return;
+        a = a > 1 ? 1 : a; uint32_t& q = bits[y * w + x], out = 0; for (int k = 0; k < 24; k += 8) out |= uint32_t((q >> k & 0xFF) * (1 - a) + (colour >> k & 0xFF) * a + 0.5f) << k; q = out;
+    };
+    auto box = [&](float x0, float y0, float x1, float y1, uint32_t c) { for (int y = px(y0); y < px(y1) && y < h; y++) for (int x = px(x0); x < px(x1) && x < w; x++) bits[y * w + x] = c; };
+    auto rounded = [&](float x0, float y0, float x1, float y1, float r, uint32_t c) {      // sizes of a screen 1080 high
+        x0 *= s; y0 *= s; x1 *= s; y1 *= s; r *= s;
+        for (int y = int(y0); y <= int(y1); y++) for (int x = int(x0); x <= int(x1); x++) { const float dx = std::fmax(0, std::fmax(x0 + r - x - 0.5f, x + 0.5f - x1 + r)), dy = std::fmax(0, std::fmax(y0 + r - y - 0.5f, y + 0.5f - y1 + r)); mix(x, y, c, r - std::hypot(dx, dy) + 0.5f); }
+    };
+    auto disc = [&](float cx, float cy, float outer, float inner, uint32_t c) {
+        for (int y = int(cy - outer - 1); y <= int(cy + outer + 1); y++) for (int x = int(cx - outer - 1); x <= int(cx + outer + 1); x++) { const float d = std::hypot(x + 0.5f - cx, y + 0.5f - cy); mix(x, y, c, std::fmin(outer - d + 0.5f, inner > 0 ? d - inner + 0.5f : 1.f)); }
+    };
+    auto stroke = [&](float x0, float y0, float x1, float y1, float half, uint32_t c) {      // a line with round ends
+        const float vx = x1 - x0, vy = y1 - y0, n = vx * vx + vy * vy;
+        for (int y = int(std::fmin(y0, y1) - half - 1); y <= int(std::fmax(y0, y1) + half + 1); y++) for (int x = int(std::fmin(x0, x1) - half - 1); x <= int(std::fmax(x0, x1) + half + 1); x++) {
+            float t = ((x + 0.5f - x0) * vx + (y + 0.5f - y0) * vy) / n; t = t < 0 ? 0 : t > 1 ? 1 : t; mix(x, y, c, half - std::hypot(x + 0.5f - x0 - t * vx, y + 0.5f - y0 - t * vy) + 0.5f);
+        }
+    };
+    const int n = int(p.rows.size()), rh = rowHeight(p.view); const bool settings = p.view == kViewSettings; auto top = [&](int row) { return float(kListHead + rh * row); };
+    for (int i = 0; i < w * h; i++) bits[i] = back;
+    box(0, 0, kListWidth, kListHead, p.title ? light : head);
+    for (int i = 1; i < n; i++) box(12, top(i), kListWidth - 12, top(i) + 1, line);
+    if (settings) for (int i = 0; i < n; i++) if (p.rows[i].kind == 'h') box(0, top(i), kListWidth, top(i + 1), head);
+    if (p.marked >= 0 && p.marked < n) { box(0, top(p.marked), kListWidth, top(p.marked + 1), light); box(0, top(p.marked), 3, top(p.marked + 1), pink); }
+    const float all = float(listHeight(n, !p.say.empty() || !p.clear.empty(), p.view)), by = all - kListTabs - 30, bh = 30, ty = all - kListTabs + 4, tw = (kListWidth - 20) / 3.f, half = kListWidth / 2.f, sx = p.clear.empty() ? kListWidth - 10 : half - 3, cl = p.say.empty() ? 10 : half + 3;      // two buttons share the row
+    if (!p.say.empty()) rounded(10, by, sx, by + bh, 5, p.button == 2 ? pink : p.button ? 0xF9F9F9 : light);
+    if (!p.clear.empty()) rounded(cl, by, kListWidth - 10, by + bh, 5, p.clearing == 2 ? pink : p.clearing ? 0xF9F9F9 : light);
+    rounded(10, ty, kListWidth - 10, all - 8, 5, head); for (int i = 0; i < 3; i++) if (i == p.view || i == p.tab) rounded(10 + i * tw, ty, 10 + (i + 1) * tw, all - 8, 5, light);
+    SetBkMode(dc, TRANSPARENT);
+    auto text = [&](const std::string& t, float x0, float y0, float x1, float y1, float size, int weight, uint32_t c, UINT where) {
+        HFONT f = CreateFontW(-px(size), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI"); HGDIOBJ old = SelectObject(dc, f);
+        RECT r{px(x0), px(y0), px(x1), px(y1)}, m{0, 0, 0, 0}; SetTextColor(dc, rgb(c)); wchar_t u[200]; const int len = MultiByteToWideChar(CP_UTF8, 0, t.c_str(), int(t.size()), u, 199);      // names can have accents
+        DrawTextW(dc, u, len, &m, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT); DrawTextW(dc, u, len, &r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS | where); SelectObject(dc, old); DeleteObject(f); return float(m.right) / s;
+    };
+    const uint32_t white = 0xFFFFFF, grey = 0xA9B0BA;
+    const float wide = text(settings ? "SETTINGS" : p.view == kViewSaved ? "SAVED ROUTES" : "ROUTE", 14, 0, 170, kListHead - 3, 15, FW_BOLD, white, DT_LEFT);
+    text(p.grip ? "drag to resize" : p.title ? "drag to move" : p.dragging ? "let go to place" : settings ? "click to change" : p.view == kViewSaved ? "click to load" : n > 1 ? "click: show, drag: move" : n ? "click to show" : "", 180, 0, kListWidth - 14, kListHead - 3, 12, FW_NORMAL, p.title || p.grip ? white : grey, DT_RIGHT);
+    bool under = false;                                                            // below a category: a little to the right
+    for (int i = 0; i < n; i++) {
+        const ListRow& r = p.rows[i]; const bool on = i == p.marked;
+        if (settings && r.kind == 'h') { under = true; text(r.name, 32, top(i), kListWidth - 14, top(i + 1), 13, FW_BOLD, on || r.on ? white : 0xD5D9DE, DT_LEFT); continue; }
+        if (!settings) { text(r.name, p.view == kViewSaved ? 14 : 41, top(i), kListWidth - kListCross - 72, top(i + 1), 14, FW_SEMIBOLD, white, DT_LEFT); text(r.far_, kListWidth - kListCross - 68, top(i), kListWidth - kListCross - 4, top(i + 1), 14, FW_NORMAL, on ? white : grey, DT_RIGHT); continue; }
+        text(r.name, under ? 22 : 14, top(i), r.kind == 't' ? kListWidth - 56 : 186, top(i + 1), 13, FW_SEMIBOLD, white, DT_LEFT);
+        if (r.kind != 't') text(r.far_, 212, top(i), kListWidth - 32, top(i + 1), 13, r.kind == 'k' ? FW_BOLD : FW_NORMAL, on ? white : grey, DT_CENTER);
+    }
+    if (settings && !p.help.empty()) {
+        HFONT f = CreateFontW(-px(12), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI"); HGDIOBJ old = SelectObject(dc, f); RECT r{px(14), px(top(n) + 3), px(kListWidth - 14), px(top(n) + kListHelp)};
+        wchar_t u[200]; const int len = MultiByteToWideChar(CP_UTF8, 0, p.help.c_str(), int(p.help.size()), u, 199); SetTextColor(dc, rgb(grey)); DrawTextW(dc, u, len, &r, DT_WORDBREAK | DT_NOPREFIX | DT_LEFT); SelectObject(dc, old); DeleteObject(f);
+    }
+    if (!p.say.empty()) text(p.say, 10, by, sx, by + bh - 1, 13, FW_BOLD, p.button ? 0x10141A : white, DT_CENTER);
+    if (!p.clear.empty()) text(p.clear, cl, by, kListWidth - 10, by + bh - 1, 13, FW_BOLD, p.clearing ? 0x10141A : white, DT_CENTER);
+    const std::string tabs[3] = {"Route", p.saved, "Settings"}; for (int i = 0; i < 3; i++) text(tabs[i], 10 + i * tw, ty, 10 + (i + 1) * tw, all - 10, 13, FW_BOLD, i == p.view || i == p.tab ? white : grey, DT_CENTER);
+    GdiFlush();
+    box(14, kListHead - 9, 14 + wide, kListHead - 6, pink);                       // like the chosen tab at the top of the map
+    box(10 + p.view * tw + 24, all - 11, 10 + (p.view + 1) * tw - 24, all - 9, pink);
+    for (int i = 0; i < n; i++) {
+        const float cy = (top(i) + rh / 2.f) * s, cx = (kListWidth - kListCross / 2.f - 2) * s, a = 4 * s; const bool hot = i == p.marked && p.cross && !p.dragging;
+        if (settings) {
+            const ListRow& r = p.rows[i]; const float x = kListWidth - 46, y = top(i) + rh / 2.f, in = r.on ? x + 23 : x + 9; const bool on = i == p.marked;
+            if (r.kind == 'h') { const float u = 3.5f * s, ax = 19 * s, dx = r.on ? u : u / 2, dy = r.on ? u / 2 : u; const uint32_t c = on || r.on ? pink : 0x7D8692; stroke(ax - dx, cy - dy, r.on ? ax : ax + dx, r.on ? cy + dy : cy, 0.9f * s, c); stroke(r.on ? ax : ax + dx, r.on ? cy + dy : cy, r.on ? ax + dx : ax - dx, r.on ? cy - dy : cy + dy, 0.9f * s, c); }
+            else if (r.kind == 't') { rounded(x, y - 8, x + 32, y + 8, 8, r.on ? pink : 0x525C69); disc(in * s, y * s, 5.5f * s, 0, r.on ? 0x10141A : 0xD5D9DE); }
+            else if (r.kind != 'k') for (int d : {-1, 1}) { const float ax = (d < 0 ? 200.f : kListWidth - 20.f) * s, u = 3.5f * s; const bool hit = on && p.arrow == d; if (hit) disc(ax, cy, 10 * s, 0, pink); const uint32_t c = hit ? 0x10141A : on ? white : 0x7D8692; stroke(ax - d * u / 2, cy - u, ax + d * u / 2, cy, 0.9f * s, c); stroke(ax + d * u / 2, cy, ax - d * u / 2, cy + u, 0.9f * s, c); }
+            continue;
+        }
+        if (p.view == kViewRoute) {                                                // the icon of the map as it is there, or a dot in the colour of the line
+            const ListRow& r = p.rows[i]; const uint32_t art = artOf(r.look.sprite); const int size = px(15); std::vector<float> cover; if (art) cover = artCover(dc, art, size);
+            if (cover.empty()) disc(22 * s, cy, 6.5f * s, r.ring ? 3.8f * s : 0, rgb(r.colour));
+            else {
+                const float y = top(i) + rh / 2.f; const uint32_t paint = rgb(r.look.paint), back_ = rgb(r.look.back); rounded(10, y - 12, 34, y + 12, 6, 0x0A0C10); rounded(11.5f, y - 10.5f, 32.5f, y + 10.5f, 4.8f, back_);
+                const int x0 = int(std::lround(22 * s - size / 2.f)), y0 = int(std::lround(cy - size / 2.f)); for (int k = 0; k < size * size; k++) mix(x0 + k % size, y0 + k / size, paint, cover[k]);
+            }
+        }
+        if (p.dragging || (p.view == kViewSaved && p.rows[i].far_.empty())) continue;
+        if (hot) disc(cx, cy, 10 * s, 0, pink);
+        const uint32_t c = hot ? 0x10141A : i == p.marked ? white : 0x7D8692; stroke(cx - a, cy - a, cx + a, cy + a, 0.9f * s, c); stroke(cx - a, cy + a, cx + a, cy - a, 0.9f * s, c);
+    }
+    for (int i = 0; i < 2; i++) { const float d = 5.f + 4 * i; stroke((kListWidth - 3 - d) * s, (all - 3) * s, (kListWidth - 3) * s, (all - 3 - d) * s, 0.8f * s, p.grip == 2 ? pink : p.grip ? white : 0x7D8692); }
+    if (p.px >= 0) { disc(float(p.px), float(p.py), 5 * s, 3 * s, 0x000000); disc(float(p.px), float(p.py), 4.2f * s, 2.8f * s, 0xFFFFFF); }      // the game draws its pointer below us
+    const float r = 6 * s;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        const float dx = std::fmax(0, std::fmax(r - x - 0.5f, x + 0.5f - (w - r))), dy = std::fmax(0, std::fmax(r - y - 0.5f, y + 0.5f - (h - r)));
+        float a = r - std::hypot(dx, dy) + 0.5f; a = a < 0 ? 0 : a > 1 ? 1 : a;
+        uint32_t& q = bits[y * w + x]; q &= 0xFFFFFF; a *= q == back || q == head ? 0.93f : 1; uint32_t out = uint32_t(a * 255 + 0.5f) << 24;
+        for (int k = 0; k < 24; k += 8) out |= uint32_t((q >> k & 0xFF) * a + 0.5f) << k; q = out;
+    }
+}

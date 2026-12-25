@@ -1,0 +1,103 @@
+# GPS Tools
+
+A better GPS for the PC version of GTA VI, as a plugin for the VISE mod loader. It gives you smoother routes, trips with several stops, saved routes, and a route line you can follow on the road itself.
+
+![A route with seven stops, each part in its own colour](docs/images/route-colours.jpg)
+
+GPS Tools only works on **your own waypoint**. Missions, cutscenes and other scripted events keep the game's own route.
+
+## What it does
+
+### Smoother routes
+- Prefers fewer corners and more highway over the quickest route, without big detours.
+- Three ready-made styles: **Balanced**, **Fewest corners** and **Mostly highway**. You can also set the numbers yourself.
+- Goes round the red areas on the map where the police still look for you, once you have lost them.
+- Press **F11** to switch between GPS Tools and the game's own route. A small popup compares corners, distance, highway and time.
+
+### Trips with several stops
+- Hold **T** and click on the map to add a stop, up to 8. Your old waypoint becomes a stop on the way.
+- Click a stop to remove it. A normal click starts a new route.
+- **Shortest route** puts your stops in the order with the least driving.
+- Stops are ticked off as you pass them, also when you reach a later one first.
+
+### A route window on the map
+![The route, saved routes and settings in the map window](docs/images/map-window.png)
+
+- Shows every stop with its name, icon and distance.
+- Drag a row to change the order, click it to see the place on the map, or click the X to remove it.
+- Save routes and load them again later.
+- Change almost every setting without leaving the map.
+- Move the window by its title and resize it at its corner.
+
+### A line in the colours of your stops
+Each part of the route has the colour of the stop or map icon it leads to. You can make the line on the map up to four times as thick.
+
+![Route line on the map in the colours of the icons](docs/images/map-overview.jpg)
+
+### Your route on the road
+Arrows, large arrows, dashes or a solid line lie on the road ahead of you, with an optional glow.
+
+![A solid green line on the road](docs/images/road-line.jpg)
+
+### Stops on your screen
+A small list shows where you are going, and markers show where the stops are in the world. The minimap can show all your stops too. Each of these can be turned off.
+
+![List of stops and a marker while driving](docs/images/stops-on-screen.jpg)
+
+## What you need
+- The PC version of the game, build **1.0.2.1** (launcher version v3.1.0).
+- **VISE** (tested with 0.9.8). The popup, the list and the markers on screen also need the script plugin (`vise-luau`) and the `scripts/lib` folder that come with VISE.
+- `vise-menu` if you want the settings page in the VISE menu. The settings in the map window work without it.
+
+With another game build the mod checks the game's code first. What it does not recognise stays off.
+
+## Install
+1. Close the game.
+2. Download `GPS-Tools-1.0.0.zip` from the Releases page.
+3. Copy the `plugins` and `scripts` folders from the zip into the launcher's version folder, the one that already has a `plugins` and a `scripts` folder.
+4. Start the game, open the map and set a waypoint.
+
+When updating, keep your own `GpsTools.ini` if you want to keep your settings.
+
+## Controls
+
+| Action | Mouse and keyboard | Controller |
+|---|---|---|
+| New route | Click on the map | Short press of the waypoint button |
+| Add a stop | Hold **T** and click | Hold the waypoint button |
+| Remove a stop | Click the stop | Press on the stop |
+| Switch between GPS Tools and the game's route | **F11** | - |
+
+You can change both keys. The mod refuses keys that the game already uses. The window on the map needs a mouse.
+
+## Settings
+Open the map and choose **Settings** in the route window, or go to **Insert > Extensions & Custom Menus > GPS Tools**. Everything is also in `plugins/GpsTools.ini`, with an explanation for each setting. Changes apply without restarting the game.
+
+## Remove
+Delete these files:
+- `plugins/GpsTools.asi`
+- `plugins/GpsTools.ini`
+- `plugins/GpsTools-routes.txt`, if you saved routes
+- `scripts/gps_tools_ui.luau`
+
+The mod never writes to the game's files or your savegame. Its changes to the game are only in memory and are gone when the game closes.
+
+## Privacy
+The mod has no code to connect to the internet. It saves only your settings and the routes you choose to save.
+
+**Dev mode** is off by default. When you turn it on, the mod also writes what it does to `vise.log`, including the places you click and drive to. That helps with finding a fault, but look through the log before you share it.
+
+## Good to know
+- The game only shows a GPS route while you are in a vehicle. On foot you can plan a route on the map, and the line appears once you get in.
+- If another mod also draws arrows on the road, GPS Tools leaves its own out. Turn one of the two off.
+- A few map icons have no drawing in the map window yet and show as a coloured ring.
+- Pins of your stops stay on the map until you remove the route or close the game.
+
+## Building it yourself
+`build.sh` runs the tests that need no game and builds `build/GpsTools.asi`. It needs `g++`, Python 3 and `zig`. How everything works is in [docs/TECHNICAL.md](docs/TECHNICAL.md).
+
+## Licence
+[MIT](LICENSE): you may use, change and share the code, as long as the licence text stays with it. This covers the mod itself, not the game shown in the screenshots.
+
+---
+This is an unofficial fan-made mod. It is not made or supported by Rockstar Games, Take-Two Interactive or the makers of VISE. It contains no game files; the screenshots show the game with the mod.

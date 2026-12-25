@@ -1,0 +1,8 @@
+build/
+*.img
+*.graph
+*.pdb
+*.log
+*-trips.csv
+*-routes.txt
+__pycache__/

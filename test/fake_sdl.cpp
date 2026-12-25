@@ -1,0 +1,10 @@
+// Stand-in for SDL3.dll, for the harness: one controller with the buttons the test sets.
+#include <cstdint>
+#include <cstdlib>
+#define OUT extern "C" __declspec(dllexport)
+OUT int padButtons = 0; OUT int padVirtual = 0; static int pad;
+OUT uint32_t* SDL_GetGamepads(int* n) { uint32_t* p = static_cast<uint32_t*>(malloc(8)); p[0] = 7; p[1] = 0; *n = 1; return p; }
+OUT void SDL_free(void* p) { free(p); }
+OUT void* SDL_GetGamepadFromID(uint32_t id) { return id == 7 ? &pad : nullptr; }
+OUT bool SDL_GetGamepadButton(void* p, int b) { return p == &pad && (padButtons >> b & 1); }
+OUT bool SDL_IsJoystickVirtual(uint32_t) { return padVirtual != 0; }
