@@ -26,7 +26,7 @@ GPS Tools only works on **your own waypoint**. Missions, cutscenes and other scr
 
 - Prefers fewer corners and more highway over the quickest route, without big detours.
 - Three ready-made styles: **Balanced**, **Fewest corners** and **Mostly highway**. You can also set the numbers yourself.
-- Goes round the red areas on the map where the police still look for you, once you have lost them.
+- Goes round the red areas on the map where the police still look for you, once you have lost them. You can turn this off in the settings: **Avoid red wanted areas**.
 - Press **F11** to switch between GPS Tools and the game's own route. A small popup compares corners, distance, highway and time.
 
 ### A route window on the map
