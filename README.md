@@ -2,11 +2,24 @@
 
 # GPS Tools
 
-A better GPS for the PC version of GTA VI, as a plugin for the VISE mod loader. It gives you smoother routes, trips with several stops, saved routes, and a route line you can follow on the road itself.
+A better GPS for the PC version of GTA VI, as a plugin for the VISE mod loader. It gives you trips with several stops, which the stock game does not have, plus smoother routes, saved routes, and a route line you can follow on the road itself.
 
 GPS Tools only works on **your own waypoint**. Missions, cutscenes and other scripted events keep the game's own route.
 
 ## What it does
+
+### Trips with several stops
+![One route past four places, numbered in order](docs/images/stops.jpg)
+
+**The stock game only lets you set one waypoint. GPS Tools lets you plan a whole trip.**
+
+- Click on the map to set your waypoint. Every next click adds a place to your route, up to 8 stops and the end.
+- Click a stop to remove it, or use **Clear route** to start over.
+- Prefer a normal click to start a new route? Turn on **Hold a key to add a stop**. Then only a click with **T** held adds a stop.
+- **Shortest route** puts your stops in the order with the least driving.
+- Stops are ticked off as you pass them, also when you reach a later one first.
+
+![The same four places: 4.9 km in the order they were added, 3.7 km after Shortest route](docs/images/shortest.jpg)
 
 ### Smoother routes
 ![The same trip: 7.1 corners on the game's route, 4.0 with GPS Tools](docs/images/compare.jpg)
@@ -15,13 +28,6 @@ GPS Tools only works on **your own waypoint**. Missions, cutscenes and other scr
 - Three ready-made styles: **Balanced**, **Fewest corners** and **Mostly highway**. You can also set the numbers yourself.
 - Goes round the red areas on the map where the police still look for you, once you have lost them.
 - Press **F11** to switch between GPS Tools and the game's own route. A small popup compares corners, distance, highway and time.
-
-### Trips with several stops
-- Click on the map to set your waypoint. Every next click adds a place to your route, up to 8 stops and the end.
-- Click a stop to remove it, or use **Clear route** to start over.
-- Prefer a normal click to start a new route? Turn on **Hold a key to add a stop**. Then only a click with **T** held adds a stop.
-- **Shortest route** puts your stops in the order with the least driving.
-- Stops are ticked off as you pass them, also when you reach a later one first.
 
 ### A route window on the map
 ![The route, saved routes and settings in the map window](docs/images/window.jpg)
