@@ -9,7 +9,7 @@
 ## Many stops, one trip
 **Not possible in the stock game**, which gives you one waypoint. Here you get up to 8 stops and a destination.
 
-![Three clicks on the map, close it, press B, and the car drives the route](docs/images/trip.gif)
+![Four stops on the map with one route past all of them](docs/images/stops.jpg)
 
 ## Smoother routes, fewer corners
 Fewer corners and more highway than the quickest route, without big detours. Or pick another style: fewest corners, mostly highway or avoid highways.
