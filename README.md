@@ -16,8 +16,6 @@ Keep your eyes on the road: the line shows the way, and your next stops are on s
 
 ![Driving along a green line, then a yellow one for the next stop](docs/images/road.gif)
 
-![The route as a glowing line on the road at dusk, with the stops on screen](docs/images/glow.gif)
-
 ## New in 1.7: routes made for you
 Open the map and pick one: a robbery run past the shops around you, a gym and a meal, food and then home, or a surprise. Made from places you have discovered, for where you are now.
 
@@ -31,8 +29,6 @@ Add a shop on the way, or any place on the map, without planning your trip again
 ![The Find tab with places along the route, and the extra time each one costs](docs/images/along.jpg)
 
 ![One click on Shortest route changes the order of the stops](docs/images/shortest.gif)
-
-![A gun store held on the map becomes a stop on the way, the destination stays the same](docs/images/longpress.jpg)
 
 ## And there is more
 
