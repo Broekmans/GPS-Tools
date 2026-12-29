@@ -88,10 +88,19 @@ bool readSearch(HeatArea& a) {
     return false;
 }
 
+// Places where auto drive could not get through, like a closed barrier. Only for this drive, never on disk. A road past one costs as much as a long way round.
+std::vector<Dir> g_shut; constexpr float kShutMetres = 500;      // under g_heatLock
+void shutRoads(World& w) {
+    std::vector<Dir> shut; AcquireSRWLockShared(&g_heatLock); shut = g_shut; ReleaseSRWLockShared(&g_heatLock); if (shut.empty()) return; if (w.heat.empty()) w.heat.assign(w.edgeCount, 0);
+    for (uint32_t j = 0; j < w.junctionCount; j++) { const Junction& a = w.junctions[j]; if (uint64_t(a.firstEdge) + a.edgeCount > w.edgeCount) continue;
+        for (uint32_t i = a.firstEdge; i < a.firstEdge + a.edgeCount; i++) { const uint32_t t = w.edges[i].target >> 16; if (t >= w.junctionCount) continue; const Junction& b = w.junctions[t]; const float dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy;
+            for (const Dir& s : shut) { float f = l > 0 ? ((s.x - a.x) * dx + (s.y - a.y) * dy) / l : 0; f = f < 0 ? 0 : f > 1 ? 1 : f; if (std::hypot(a.x + f * dx - s.x, a.y + f * dy - s.y) < 6) { w.heat[i] += kShutMetres; break; } } } }
+}
 // For every route anew: the game ties the start and end of each request into the roads around them.
-void heatRoads(bool on) {
+void heatRoads(bool on, bool own) {
     std::vector<HeatArea> areas; AcquireSRWLockShared(&g_heatLock); g_heatUsed.version = g_heatVersion; if (on) areas = g_heat; ReleaseSRWLockShared(&g_heatLock);
-    heatMetres(g_world, areas);
+    if (own) for (const HeatArea& a : avoidNow()) areas.push_back(a);
+    heatMetres(g_world, areas); shutRoads(g_world);
 }
 
 // Whether an area lies so close to these routes that they may have gone round it.

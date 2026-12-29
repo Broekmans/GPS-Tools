@@ -28,3 +28,9 @@ void fitFrame() {                                 // the map's part, once there 
     for (size_t i = 0; i < rows.size(); i++) if (std::hypot(rows[i].x - want[i].x, rows[i].y - want[i].y) > 1) return;
     setOrder(rows, movedRow(rows, int(f.at), f.answer));
 }
+// Back to the route `to`, the one from before the change that was just made. That change may not be in the list yet: it waits for the new route.
+bool undoTo(const SavedRoute& to) {
+    if (to.places.empty()) return false;
+    AcquireSRWLockExclusive(&g_fitLock); g_fit.asked = 0; ReleaseSRWLockExclusive(&g_fitLock); if (!loadRoute(to, "a place held on was no stop")) return false;
+    auto& u = g_undo; if (!u.past.empty() && sameRoute(u.past.back(), to)) u.past.pop_back(); u.now = to; u.since = 0; return true;
+}

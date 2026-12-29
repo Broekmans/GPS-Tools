@@ -23,5 +23,6 @@ inline const std::vector<PlaceKind> kPlaceKinds = {
     {"Shooting range", {0x018AF01D, 0xE6C0D2AA, 0x759B4B45, 0xBAFB178B, 0x7A9FBA11, 0x34CA6433, 0x2264ACE3}},
     {"Home", {0x9386A142}},
     {"Hotel or motel", {0xC9A8F541}},
+    {"Gym", {0x7AE756E4}},
     {"Added by mods", {}}};                                                  // any other picture, see addedByMod in find.h
 inline int kindOf(uint32_t picture) { for (size_t k = 0; k < kPlaceKinds.size(); k++) for (uint32_t p : kPlaceKinds[k].pictures) if (p == picture) return int(k); return -1; }

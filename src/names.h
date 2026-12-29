@@ -107,6 +107,19 @@ uint32_t streetAt(float x, float y) {             // the text of the nearest str
     }
     return street;
 }
+// A point on the road some 30 metres from here, on the street that is nearest: a search from a place to that same place finds nothing. False: none there.
+bool roadBeside(const float at3[3], float to[3]) {
+    const uint8_t* roads = at<const uint8_t*>(g_base, kPathfind); if (!roads) return false;
+    struct Point { float x, y, z, d; uint32_t street; }; std::vector<Point> near_; std::vector<uint8_t> v;
+    for (uint32_t r = 0; r <= kMaxRegion; r++) {
+        const uint8_t* reg = at<const uint8_t*>(roads, 0xC30 + r * 8); uint8_t head[10]; if (!reg || !peek(reg, head, sizeof head)) continue;
+        const uint32_t n = at<uint16_t>(head, 8); v.resize(n * 0x34); if (!n || !peek(at<const void*>(head, 0), v.data(), v.size())) continue;
+        for (uint32_t i = 0; i < n; i++) { const uint8_t* p = v.data() + i * 0x34; const Point q{at<float>(p, 0), at<float>(p, 4), at<float>(p, 8), std::hypot(at<float>(p, 0) - at3[0], at<float>(p, 4) - at3[1]), streetText(at<uint32_t>(p, kNodeStreet))}; if (q.d < 90 && std::fabs(q.z - at3[2]) < 12 && q.street) near_.push_back(q); }
+    }
+    const Point *here = nullptr, *best = nullptr; for (const Point& q : near_) if (!here || q.d < here->d) here = &q;
+    for (int same = 1; same >= 0 && !best; same--) for (const Point& q : near_) if (q.d >= 25 && (!same || q.street == here->street) && (!best || q.d < best->d)) best = &q;
+    if (!best) return false; to[0] = best->x; to[1] = best->y; to[2] = best->z; return true;
+}
 
 struct PlaceName { float x, y; bool icon; std::string text; uint64_t next; };      // next: when to look again, as long as there is no name
 SRWLOCK g_nameLock = SRWLOCK_INIT; std::vector<PlaceName> g_placeNames;            // the lock guards the list

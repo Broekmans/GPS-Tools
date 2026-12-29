@@ -15,13 +15,36 @@ float lineLeft(const float me[2]) {
     }
     return at_ < 0 ? -1 : all - at_;
 }
+// Some places have no road to them, like a stand on a square: the line then ends on the road beside it, and that is as near as a car gets.
+bool roadEndsHere(const float me[2], const float end[2]) {
+    const float left = lineLeft(me); if (left < 0 || left > 30 || std::hypot(me[0] - end[0], me[1] - end[1]) > 200) return false;
+    const uint8_t* m = at<const uint8_t*>(g_base, kGpsManager); const uint8_t* slot = m ? at<const uint8_t*>(m, 0x30) : nullptr; const uint32_t n = slot ? at<uint32_t>(slot, kRouteCount) : 0; if (n < 2 || n >= kMostRoutePoints) return false;
+    float last[2]; memcpy(last, slot + kRoutePoints + size_t(n - 1) * 16, 8); return std::hypot(me[0] - last[0], me[1] - last[1]) < 30;
+}
+// How much longer a trip really takes than its roads say: traffic, red lights, the way the player drives. Learned while driving, for the player and for auto drive apart, and
+// forgotten when the game closes. It begins with a minute's worth of the first guess, and what was long ago counts for less.
+constexpr float kPaceTrust = 60, kPaceKeeps = 300, kAutoPace = 3;      // seconds; seconds; auto drive waits for lights and keeps to the limits
+struct Pace { float took = 0, should = 0; }; SRWLOCK g_paceLock = SRWLOCK_INIT; Pace g_pace[2];
+float paceNow(bool drives) {
+    AcquireSRWLockShared(&g_paceLock); const Pace p = g_pace[drives]; ReleaseSRWLockShared(&g_paceLock);
+    const float f = (p.took + kPaceTrust * (drives ? kAutoPace : 1)) / (p.should + kPaceTrust); return f < 0.6f ? 0.6f : f > 8 ? 8 : f;
+}
+void paceTick() {
+    static unsigned looked; static uint64_t before, still; static float last[2]; const uint64_t now = GetTickCount64();
+    AcquireSRWLockShared(&g_playerLock); const Player me = g_player; ReleaseSRWLockShared(&g_playerLock); if (!me.n || me.n == looked) return; looked = me.n;
+    const float dt = float(me.at - before) / 1000, step = std::hypot(me.pos[0] - last[0], me.pos[1] - last[1]); before = me.at; memcpy(last, me.pos, 8); if (step > 0.5f * dt) still = now;
+    if (!(dt > 0 && dt < 1) || step > 100 * dt || !me.vehicle || g_demoSkips || me.wanted > 0 || !still || now - still > 45000 || !waypointActive() || inMission() || scripted()) return;      // parked is not driving, and a chase is not a trip
+    AcquireSRWLockShared(&g_compareLock); const Comparison c = g_compare; ReleaseSRWLockShared(&g_compareLock); const Stats& s = c.shown ? c.mine : c.game; if (!c.any || !s.length) return;
+    const float should = step * float(driveSeconds(s)) / float(s.length), keep = std::exp(-dt / kPaceKeeps);
+    AcquireSRWLockExclusive(&g_paceLock); Pace& p = g_pace[g_drive]; p.took = p.took * keep + dt; p.should = p.should * keep + should; ReleaseSRWLockExclusive(&g_paceLock);
+}
 // `more`: the route does not go past all the stops yet, so it is longer than this. False when there is no route that fits these places.
 bool tripLeft(const float end[2], size_t stops, const float* me, float& metres, float& seconds, bool& more) {
     AcquireSRWLockShared(&g_compareLock); const Comparison c = g_compare; ReleaseSRWLockShared(&g_compareLock); const bool on = stopsShown();
     if (!on || !c.any || (!c.why && !c.shown) || std::hypot(c.to[0] - end[0], c.to[1] - end[1]) > 50) return false;
     if (stops ? !c.stops || c.via < 1 || size_t(c.via) > stops : c.stops && c.via) return false;      // of before the last change
     const Stats& s = c.shown ? c.mine : c.game; if (!s.length) return false;
-    metres = float(s.length); seconds = float(driveSeconds(s)); more = size_t(c.via) < stops;
+    metres = float(s.length); seconds = float(driveSeconds(s)) * paceNow(g_drive); more = size_t(c.via) < stops;
     if (me && std::hypot(me[0] - c.from[0], me[1] - c.from[1]) > 60) { const float left = lineLeft(me); if (left < 0 || left > metres * 1.15f + 100) return false; seconds *= std::fmin(1.f, left / metres); metres = left; }      // on the way already
     return true;
 }

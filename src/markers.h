@@ -57,11 +57,20 @@ Places places() {
 
 SRWLOCK g_markLock = SRWLOCK_INIT;                // guards the next six
 std::vector<Marker> g_left;                       // stops the player has been away from: only those can be reached before their turn
+std::atomic<unsigned> g_stopsPassed{0};           // since the game started
+std::vector<Marker> g_tripPast;                   // the places visited on this trip, in that order: for "Again" in suggest.h. Only used in the tick, summary.h empties it
+void visited(const Marker& m) {                    // once each, also when the same route was loaded again on the way
+    for (size_t i = 0; i < g_tripPast.size();) if (std::hypot(g_tripPast[i].x - m.x, g_tripPast[i].y - m.y) < 20) g_tripPast.erase(g_tripPast.begin() + i); else i++;
+    g_tripPast.push_back(m);
+}
 std::vector<Marker> g_routed, g_passed;           // markers there were when the route was made / already visited on this trip
 std::vector<std::pair<Marker, float>> g_closest;  // how near the player has come to each
 std::vector<std::pair<Marker, float>> g_used;     // those a route of this trip goes past, and how far each is from that road
 float g_markGoal[2]; std::atomic<bool> g_haveRouted{false};
+std::atomic<bool> g_drawAgain{false};   // the same route once more, on the open map; emptying g_routed says nothing when there are no stops, only a destination
 std::atomic<bool> g_partial{false};                // the route leaves out the last stops, the game could not draw them all at once
+bool g_endClose;                                 // the waypoint goes back while we are still close to it: the game may take it away again
+std::atomic<uint64_t> g_endGone{0};              // since when the waypoint is away only because we drive past the end; it comes back in a moment
 std::atomic<bool> g_passesEnd{false};            // the route goes past its end on the way to a stop: being there is not the end of it yet
 bool g_jumped;                                    // the player was moved since the last route: a waypoint that is gone was not deleted then
 
@@ -83,7 +92,7 @@ std::vector<Marker> markersFor(const float from[2], const float to[2], const cha
         size_t most = 0; for (size_t i = 1; i < use.size(); i++) if (way(use[i]) > way(use[most])) most = i;
         use.erase(use.begin() + most); note = "only 3 markers can be used at once";
     }
-    g_routed = all; g_haveRouted = true; g_jumped = g_partial = false;
+    g_routed = all; g_haveRouted = true; g_jumped = g_partial = g_drawAgain = false;
     ReleaseSRWLockExclusive(&g_markLock); return use;
 }
 
@@ -115,10 +124,10 @@ constexpr uint32_t kClearWaypoint = 0x22ADAA0;    // void(waypoint, 0)
 bool g_endDeleted;                                // by the click that is being handled
 void clearHook(void* waypoint, uint32_t how) {
     reinterpret_cast<void (*)(void*, uint32_t)>(g_base + kClearWaypoint)(waypoint, how);
-    const Config c = currentConfig(); g_endDeleted = c.enabled && g_stopsWork && !g_base[kMissionFlag] && !stopsNow().empty(); if (g_endDeleted) return;      // endDeleted in maplist.h
+    const Config c = currentConfig(); g_endDeleted = c.enabled && g_stopsWork && !missionOff() && !stopsNow().empty(); if (g_endDeleted) return;      // endDeleted in maplist.h
     if (int n = clearStops()) say("GpsTools: route deleted on the map, with %d stop%s", n, n == 1 ? "" : "s");
     markersForget(); int gone = 0, stuck = 0;
-    if (!c.enabled || !c.markers || !c.tidy || g_base[kMissionFlag]) return;
+    if (!c.enabled || !c.markers || !c.tidy || missionOff()) return;
     for (const Marker& m : readMarkers()) (removeMarker(m) ? gone : stuck)++;
     if (gone || stuck) say("GpsTools: route deleted on the map, %d marker%s removed%s", gone, gone == 1 ? "" : "s", stuck ? ", but the game did not let all of them be removed" : "");
 }
@@ -133,15 +142,15 @@ void mapTick() {
     next = now + 100; writeLines(); AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.enabled; ReleaseSRWLockShared(&g_cfgLock);
     const uint64_t asked = g_mapRedraw; const bool forced = asked && now - asked >= 400;      // a setting was changed; not at every click of an arrow
     uint8_t* waypoint = at<uint8_t*>(g_base, kMarkerLists); const uint8_t* icon = waypoint ? at<const uint8_t*>(waypoint, 8) : nullptr;
-    if ((!forced && (!on || !g_haveRouted)) || g_base[kMissionFlag] || !icon || icon[kIconGoing] || at<uint32_t>(waypoint, 0x10) != kPlace) { since = 0; return; }
+    if ((!forced && (!on || !g_haveRouted)) || missionOff() || !icon || icon[kIconGoing] || at<uint32_t>(waypoint, 0x10) != kPlace) { since = 0; return; }
     float to[3]; if (!waypointAt(to) || std::hypot(at<float>(icon, kIconPos) - to[0], at<float>(icon, kIconPos + 4) - to[1]) > 1) return;      // its icon has no place yet
-    const std::vector<Marker> all = places().all; bool differs = false;
+    const std::vector<Marker> all = places().all; bool differs = g_drawAgain;
     AcquireSRWLockExclusive(&g_markLock);
     for (const Marker& m : all) differs |= !has(g_routed, m) && !has(g_passed, m);
     for (const Marker& m : g_routed) differs |= !has(all, m) && !has(g_passed, m);
     if (std::hypot(to[0] - g_markGoal[0], to[1] - g_markGoal[1]) > 1000) differs = false;         // a new waypoint, its own search is still to come
     if (!differs) since = 0; else if (!since) since = now;
-    const bool go = (differs && now - since >= 300) || forced; if (go) { g_routed = all; since = 0; }
+    const bool go = (differs && now - since >= 300) || forced; if (go) { g_routed = all; since = 0; g_drawAgain = false; }
     ReleaseSRWLockExclusive(&g_markLock);
     if (!go) return;
     if (forced) { g_mapRedraw = g_restyled = 0; g_mapDrawn = on; }
@@ -152,15 +161,18 @@ void mapTick() {
     }
     g_endIcon = 0; reinterpret_cast<void (*)(void*, const float*, float, void*)>(g_base + kSetWaypoint)(waypoint, to, to[2], nullptr);
 }
-bool stopsShown() { AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.enabled; ReleaseSRWLockShared(&g_cfgLock); return on && !g_base[kMissionFlag]; }       // else the route does not go past them
+bool stopsShown() { AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.enabled; ReleaseSRWLockShared(&g_cfgLock); return on && !missionOff(); }       // else the route does not go past them
 std::atomic<uint64_t> g_mapSeen{0};               // when the map was last open, 0 once that has been dealt with
+std::atomic<uint64_t> g_openSeen{0}; std::atomic<bool> g_openDown{false};      // the window of the map without the map, when a script last asked for it; the left button there: openlist.h
+bool openList() { const uint64_t now = GetTickCount64(), seen = g_openSeen, map = g_mapSeen; return seen && now - seen < 400 && (!map || now - map >= 250); }
+#include "avoid.h"
 #include "maplist.h"
 #include "mapview.h"
 #include "pad.h"
 #include "inview.h"
 bool holdCounts(const uint8_t* c) {               // can a long press add a stop here: there is a route, and it is not on one of its own places
     AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.enabled; ReleaseSRWLockShared(&g_cfgLock); float at_[3];
-    if (!on || !g_stopsWork || !g_press.works || g_base[kMissionFlag] || !waypointAt(at_)) return false;
+    if (!on || !g_stopsWork || !g_press.works || missionOff() || !waypointAt(at_)) return false;
     const uint32_t hover = at<uint32_t>(c, 0x7C); if (!hover) return true;
     const uint8_t* own = at<const uint8_t*>(at<const uint8_t*>(g_base, kMarkerLists), 8); if (own && at<uint32_t>(own, kIconHandle) == hover) return false;
     for (const Marker& m : stopsNow()) if (m.handle == hover) return false;
@@ -169,6 +181,7 @@ bool holdCounts(const uint8_t* c) {               // can a long press add a stop
 #include "hold.h"
 void mapHook(void* cursor) {
     g_mapSeen = GetTickCount64();
+    static float deep[2]; static bool deepIs; static size_t had; static SavedRoute was;      // was: the route when the button had been held
     static bool waiting, key, fit; static uint64_t down, mouse; uint8_t* c = static_cast<uint8_t*>(cursor); int pad = kPressPlain;
     AcquireSRWLockShared(&g_cfgLock); const int k = g_cfg.stopKey; ReleaseSRWLockShared(&g_cfgLock);
     DWORD front = 0; GetWindowThreadProcessId(GetForegroundWindow(), &front); const uint64_t now = GetTickCount64(); const bool ours = front == GetCurrentProcessId();
@@ -190,14 +203,17 @@ void mapHook(void* cursor) {
     else if (g_stopsWork && c[0xB0] == 1 && c[0xB1] == 1) {                              // a press for the waypoint
         if (!waiting) {                                                                   // the game may tell us when the button goes up
             key = keyNow || pad == kPressLong || held; fit = held || pad == kPressLong;
-            if (held) {}
+            if (held) { was = {}; for (const Marker& m : rowsNow()) was.places.push_back({m.x, m.y, m.z, m.poi}); }
             else if (pad != kPressPlain) say("GpsTools: %s press on the map with controller button %d", key ? "long" : "short", g_press.button);
             else say("GpsTools: %s on the map, %s %s", byMouse ? "click" : "press of an unknown button", keyName(k).c_str(), key ? "held" : "not held");
         }
         const size_t before = stopsNow().size();
         waiting = !stopClick(c, key, currentConfig(), [&] { g_mapUpdate(cursor); });
-        if (stopsNow().size() > before) { markersNew(stopsNow().back()); markersSeen(); if (fit) fitEnd(); }                                  // the search for the new waypoint takes it along
+        if (stopsNow().size() > before) { markersNew(stopsNow().back()); markersSeen(); if (fit) { float e[3]; deepIs = pad == kPressPlain && g_hold.fired && waypointAt(e); if (deepIs) { memcpy(deep, e, 8); had = stopsNow().size(); } fitEnd(); } }                                  // the search for the new waypoint takes it along
     } else { waiting = false; g_mapUpdate(cursor); }
+    // the same press goes on: no stop after all, but a place to stay away from
+    if (deepIs && (!g_hold.down || g_hold.moved || !g_hold.fired)) deepIs = false;
+    if (deepIs && now - g_hold.since >= kAvoidTime && !g_undo.since) { deepIs = false; if (stopsNow().size() == had && undoTo(was)) { avoidAdd(deep[0], deep[1]); AcquireSRWLockExclusive(&g_listLock); g_list.view = kViewSaved; ReleaseSRWLockExclusive(&g_listLock); } }
     endDeleted(); lookFrame(cursor); mapTick(); if (g_styles) showNextStop(stopsShown());
 }
 
@@ -229,7 +245,7 @@ void pinsFromSave() {
 // Stops that were passed go, and all of them when their waypoint is gone or somewhere else. When the player reached the end
 // before some of the stops, the last of those becomes the end: true, with its place, and the waypoint has to be set there.
 bool stopsTick(bool redrawing, float end[3]) {
-    static uint64_t next, lost; static bool arrived; const uint64_t now = GetTickCount64(); if (redrawing) lost = 0;
+    static uint64_t next, lost; static bool arrived; const uint64_t now = GetTickCount64(); if (redrawing) { lost = 0; if (g_endClose) g_endGone = now; }      // still only away because we pass it
     if (redrawing || now < next) return false;
     next = now + 250; if (g_styles) showNextStop(stopsShown());
     if (stopsNow().empty()) { lost = 0; return false; }
@@ -239,7 +255,8 @@ bool stopsTick(bool redrawing, float end[3]) {
     }
     dropStops([](const Marker& m) { return !iconOf(m.handle); });                   // the game took the icon away, for example with another savegame
     AcquireSRWLockShared(&g_markLock); const std::vector<Marker> passed = g_passed; ReleaseSRWLockShared(&g_markLock);
-    if (int n = dropStops([&](const Marker& m) { return has(passed, m); })) say("GpsTools: %d stop%s passed, %zu to go", n, n == 1 ? "" : "s", stopsNow().size());
+    for (const Marker& m : stopsNow()) if (has(passed, m)) visited(m);
+    if (int n = dropStops([&](const Marker& m) { return has(passed, m); })) g_stopsPassed += n, say("GpsTools: %d stop%s passed, %zu to go", n, n == 1 ? "" : "s", stopsNow().size());
     float is[3]; const bool there = waypointAt(is) && waypointActive(); const bool moved = there && std::hypot(is[0] - g_stopsGoal[0], is[1] - g_stopsGoal[1]) > 50;
     AcquireSRWLockShared(&g_playerLock); const Player me = g_player; ReleaseSRWLockShared(&g_playerLock);
     static float endOf[2]; static bool left; static unsigned made;                                        // the end counts as reached once the player has been away from it, as with stops
@@ -253,19 +270,22 @@ bool stopsTick(bool redrawing, float end[3]) {
     static float endZ; static uint32_t endPoi; static bool passing; static uint64_t passedAt; if (g_passesEnd) passedAt = now; if (there && !moved) { endZ = is[2]; endPoi = waypointPoi(); }
     // Driving past the end is not always enough for the game to take the waypoint away. With stops to go we do that.
     if (atEnd && stopsShown() && !stopsNow().empty()) { float at3[3]; if (!takeWaypoint(at3)) { lost = now - 500; arrived = true; } else return false; }
-    else if (there && !moved) { lost = 0; return false; }
+    else if (there && !moved) { lost = 0; g_endGone = 0; return false; }
     if (!lost) {                                                                   // the game takes the waypoint away on arrival; deleting it on the map takes the stops along at once
         lost = now; passing = passedAt && now - passedAt < 5000; arrived = !there && me.n && std::hypot(me.pos[0] - g_stopsGoal[0], me.pos[1] - g_stopsGoal[1]) < 100;
     }
-    if (passing && arrived && !there && now - lost < 120000) {                       // taken away while we only pass: back it goes, once we are far enough for the game to leave it
-        if (std::hypot(me.pos[0] - g_stopsGoal[0], me.pos[1] - g_stopsGoal[1]) < 60 || !stopsShown() || !g_setWaypoint || scripted()) return false;
+    g_endGone = passing && arrived && !there && now - lost < 120000 ? now : 0;
+    if (g_endGone) {                       // taken away while we only pass: back it goes, once we are far enough for the game to leave it
+        // Auto drive that stands still close by, behind somebody say, would never get far enough: without the waypoint it has no line. So then it is put back there too.
+        const bool close = std::hypot(me.pos[0] - g_stopsGoal[0], me.pos[1] - g_stopsGoal[1]) < 60; if ((close && !(g_drive && now - lost >= 2500)) || !stopsShown() || !g_setWaypoint || scripted()) return false;
+        if (close) passedAt = now; g_endClose = close;
         lost = 0; end[0] = g_stopsGoal[0]; end[1] = g_stopsGoal[1]; end[2] = endZ; g_endIcon = endPoi && iconOf(endPoi) ? endPoi : 0; markersSeen();
         say("GpsTools: passed the end on the way to a stop, it stays the end"); return true;
     }
     if (arrived && (atEnd || !there) && now - lost >= 500 && stopsShown() && g_setWaypoint && !scripted()) {
         const std::vector<Marker> left = stopsNow(); const uint8_t* icon = left.empty() ? nullptr : iconOf(left.back().handle);
         if (icon) {
-            const Marker m = left.back(); memcpy(end, icon + kIconPos, 12); lost = 0; g_endIcon = m.poi ? m.handle : 0;
+            const Marker m = left.back(); visited({0, g_stopsGoal[0], g_stopsGoal[1], endPoi != 0, endZ}); memcpy(end, icon + kIconPos, 12); lost = 0; g_endIcon = m.poi ? m.handle : 0;
             AcquireSRWLockExclusive(&g_stopLock); memcpy(g_stopsGoal, end, 8); ReleaseSRWLockExclusive(&g_stopLock);
             dropStops([&](const Marker& o) { return o == m; }); markersSeen();
             say("GpsTools: at the end with %zu stop%s to go, the route now ends at the last of them, %.0f, %.0f", left.size(), left.size() == 1 ? "" : "s", end[0], end[1]);
@@ -278,6 +298,11 @@ bool stopsTick(bool redrawing, float end[3]) {
 
 // Tells scripts/gps_tools_ui.luau which stops to list: "x,y,number;x,y,number;...;x,y" in driving order, the end last, only that without stops, empty without a route. The number is negative for a stop on an icon of the map.
 // names: "name|name|...", for each of them, empty when it has none (yet). colours: "RRGGBB|...", empty for an end with the usual colour. since: seconds since the map was closed, -1 when it was not. Sent when something changes, and now and then for a script that was reloaded.
+std::string driveWords() {                        // for the last line of the list: what starts and stops auto drive, "B|LS|A": the key and the two buttons, empty for what is not used. Always there, also when it cannot begin now (the user, 2026-12-29)
+    AcquireSRWLockShared(&g_cfgLock); const bool on = g_cfg.enabled; const int key = driveKeyOf(g_cfg), pad = g_cfg.padDrive; ReleaseSRWLockShared(&g_cfgLock); if (!on || (!key && pad < 1)) return "";
+    std::string k = key ? keyName(key) : ""; if (k.find_first_of("\"\\|") != k.npos) k = "key"; const bool ps = g_padPs;
+    return ",\"auto\":\"" + k + "|" + (pad > 0 ? std::string(padFirstName((pad - 1) / 4, ps)) + "|" + padWithName((pad - 1) % 4, ps) : std::string("|")) + "\",\"driving\":" + (g_drive ? "1" : "0");
+}
 void stopListTick() {
     static std::string last; static uint64_t next, closed; const uint64_t now = GetTickCount64(), seen = g_mapSeen; bool send = false;
     if (seen && now - seen >= 250) { g_mapSeen = 0; closed = now; send = true; }
@@ -298,7 +323,7 @@ void stopListTick() {
         names += findName(ex, ey, poi); tint(0, 0);
         if (inView && (s != heightsFor || now >= nextHeights)) { static float endZ; if (waypointAt(is)) endZ = is[2]; places.push_back({ex, ey, endZ}); heights = heightsOf(places); heightsFor = s; nextHeights = now + 1000; }
     }
-    std::string t = "{\"mode\":" + std::to_string(s.empty() ? 0 : mode) + ",\"s\":\"" + s + "\",\"names\":\"" + names + "\",\"colours\":\"" + tints + "\",\"icons\":\"" + looks + "\"" + (g_dev ? ",\"dev\":1" : "");
+    std::string t = "{\"mode\":" + std::to_string(s.empty() ? 0 : mode) + ",\"s\":\"" + s + "\",\"names\":\"" + names + "\",\"colours\":\"" + tints + "\",\"icons\":\"" + looks + "\"" + (g_dev ? ",\"dev\":1" : "") + (s.empty() ? "" : driveWords());
     const std::string view = inView && !s.empty() ? ",\"size\":" + std::to_string(pins) + ",\"heights\":\"" + heights + "\",\"held\":" + (gameMarkersHeld() ? "1" : "0") + "}" : "}"; static std::string lastView; if (view != lastView) { lastView = view; send = true; last.clear(); }
     if (t == last && (s.empty() || (!send && now < next))) return;
     last = t; next = now + 2000; char since[40]; snprintf(since, sizeof since, ",\"since\":%.2f", closed ? double(now - closed) / 1000 : -1.); t += since + view;

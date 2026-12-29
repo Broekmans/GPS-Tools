@@ -9,7 +9,7 @@ constexpr uint32_t kHidden = 0xB946AEF0;          // joaat("BLIP_MODIFIER_HIDDEN
 constexpr float kAlongFar = 750;                  // so many metres beside the route is still along it
 constexpr size_t kFindBest = 5;                   // so many of the nearest as the crow flies are measured by road
 struct FoundPlace { int kind; Marker at; IconLook look; Beside by = {1e9f, 0}; };
-struct FindRow { int kind; std::string place; float x, y, far_; IconLook look; bool none; bool away = false; };      // none: the route goes there already, there is nothing to add; away: along the route there is none, this is the one that comes closest
+struct FindRow { int kind; std::string place; float x, y, far_; IconLook look; bool none; bool away = false; float extra = -1; };      // extra: seconds of driving more to go past it, -1: not known (yet).      // none: the route goes there already, there is nothing to add; away: along the route there is none, this is the one that comes closest
 struct { std::vector<FoundPlace> all; std::vector<uint32_t> tried, chosen; std::vector<Marker> asked; SavedRoute route; int last = -1; uint64_t next = 0, since = 0, line = 0; bool along = false, drawn = false; size_t before = 0; SavedRoute lineOf; } g_find;      // tried: chosen before, a click goes on to the next one; chosen: by the finder, of any kind, since the map was opened
 SRWLOCK g_findLock = SRWLOCK_INIT; std::vector<Marker> g_findAsked; std::vector<Marker> g_findRoute; size_t g_findBefore; int g_findAnswer = -1;      // guarded by the lock: for the search, and its answer
 
@@ -53,13 +53,44 @@ void placesBeside(const std::vector<Marker>& here, const float me[2]) {
 }
 bool alongFits(const FoundPlace& f) { return f.by.off < (g_find.drawn ? kAlongFar : 2 * kAlongFar); }
 bool inRoute(const FoundPlace& f, const std::vector<Marker>& here) { for (const Marker& m : here) if (std::hypot(m.x - f.at.x, m.y - f.at.y) < 3) return true; return false; }
+// What a place along the route costs. That needs the roads, so the search measures it, once for every route and every set of places.
+bool tripLeft(const float end[2], size_t stops, const float* me, float& metres, float& seconds, bool& more);      // in triptotal.h
+struct Extra { float x, y, metres; bool known; };
+struct { std::vector<Dir> route; std::vector<Extra> places; bool wanted = false; int asked = 0; uint64_t since = 0; } g_extra;      // guarded by g_findLock. route: the player first; wanted: for the search
+constexpr float kExtraFar = 150;                  // the player may move so far before the answers are too old
+bool sameTrip(const std::vector<Dir>& a, const std::vector<Dir>& b) { if (a.size() != b.size()) return false; for (size_t i = 0; i < a.size(); i++) if (std::hypot(a[i].x - b[i].x, a[i].y - b[i].y) > (i ? 1 : kExtraFar)) return false; return true; }
+void extraFor(std::vector<FindRow>& rows, const std::vector<Marker>& here, const float me[2]) {
+    std::vector<Dir> route{{me[0], me[1]}}; for (const Marker& m : here) route.push_back({m.x, m.y}); const uint64_t now = GetTickCount64(); bool ask = false;
+    float all = 0, seconds = 0; bool more = false; const float end[2] = {here.back().x, here.back().y}; const float pace = tripLeft(end, here.size() - 1, nullptr, all, seconds, more) && seconds > 0 ? all / seconds : 14;
+    AcquireSRWLockExclusive(&g_findLock);
+    if (!sameTrip(route, g_extra.route)) { g_extra.route = route; g_extra.places.clear(); g_extra.wanted = false; g_extra.asked = 0; g_extra.since = now; }
+    bool missing = false; for (FindRow& r : rows) if (!r.none) {
+        const Extra* is = nullptr; for (const Extra& e : g_extra.places) if (std::hypot(e.x - r.x, e.y - r.y) < 1) is = &e;
+        if (is && is->known) { if (is->metres >= 0) r.extra = is->metres / pace; } else missing = true;
+    }
+    // Asking has the route drawn again, and while its line is gone other places seem close: only with the line there, not at once after a change, and not for ever.
+    if (missing && g_find.drawn && !g_step && now - g_extra.since > (g_extra.asked ? 2500 : 300) && g_extra.asked < 4) {
+        for (const FindRow& r : rows) if (!r.none) { bool in = false; for (const Extra& e : g_extra.places) in |= std::hypot(e.x - r.x, e.y - r.y) < 1; if (!in) g_extra.places.push_back({r.x, r.y, -1, false}); }
+        g_extra.wanted = ask = true; g_extra.asked++; g_extra.since = now;
+    }
+    ReleaseSRWLockExclusive(&g_findLock);
+    if (ask) g_drawAgain = true;      // has the route searched again, the same one; the answer comes with it
+}
+// The search's part.
+void extraByRoad(World& w) {
+    AcquireSRWLockExclusive(&g_findLock); std::vector<Dir> all, places; if (g_extra.wanted) { all = g_extra.route; for (const Extra& e : g_extra.places) if (!e.known) places.push_back({e.x, e.y}); g_extra.wanted = false; } const std::vector<Dir> route = all; ReleaseSRWLockExclusive(&g_findLock); if (places.empty()) return;
+    const uint64_t t0 = GetTickCount64(); all.insert(all.end(), places.begin(), places.end()); const std::vector<float> metres = extraOf(Router::roadLengths(w, all), route.size() - 1);
+    std::string t; for (float m : metres) t += (t.empty() ? "" : ", ") + std::to_string(int(m)); say("GpsTools: extra metres past %zu places along the route: %s (%llu ms)", places.size(), t.c_str(), (unsigned long long)(GetTickCount64() - t0));
+    AcquireSRWLockExclusive(&g_findLock); if (sameTrip(route, g_extra.route)) for (size_t i = 0; i < places.size(); i++) for (Extra& e : g_extra.places) if (e.x == places[i].x && e.y == places[i].y) { e.metres = metres[i]; e.known = true; } ReleaseSRWLockExclusive(&g_findLock);
+}
+std::string extraText(float seconds) { return seconds < 45 ? "+<1 min" : "+" + std::to_string(int(seconds / 60 + 0.5f)) + " min"; }
 std::vector<FindRow> alongRows(const std::vector<Marker>& here, const float me[2]) {
     readPlaces(); placesBeside(here, me); std::vector<FindRow> rows;
     for (int k = 0; k < int(kPlaceKinds.size()); k++) {
         const FoundPlace *best = nullptr, *is = nullptr; for (const FoundPlace& f : g_find.all) if (f.kind == k) { if (inRoute(f, here)) { is = &f; continue; } if (!best || f.by.off < best->by.off) best = &f; }
         if (const FoundPlace* f = is ? is : best) rows.push_back({k, findName(f->at.x, f->at.y, f->at.handle), f->at.x, f->at.y, is ? 0 : f->by.off, f->look, is || !alongFits(*f), !is && !alongFits(*f)});
     }
-    return rows;
+    extraFor(rows, here, me); return rows;
 }
 // Of one kind, the nearest first; without the places of the route, and without the ones that were tried while there are others.
 std::vector<FoundPlace> nearestOf(int kind, const std::vector<Marker>& here, const float me[2]) {
@@ -71,6 +102,12 @@ std::vector<FoundPlace> nearestOf(int kind, const std::vector<Marker>& here, con
     }
     std::vector<FoundPlace>& v = fresh.empty() ? again : fresh; auto far_ = [&](const FoundPlace& f) { return std::hypot(f.at.x - me[0], f.at.y - me[1]); };
     std::sort(v.begin(), v.end(), [&](const FoundPlace& a, const FoundPlace& b) { return far_(a) < far_(b); }); return v;
+}
+// The kinds that were chosen twice or more come first, the most chosen one at the top. Counted in memory only; the order changes when the map is opened again, never under the mouse.
+int g_chosen[64], g_chosenOrder[64];
+void favouritesFirst(std::vector<FindRow>& rows) {
+    auto times = [](const FindRow& r) { const int n = r.kind < 64 ? g_chosenOrder[r.kind] : 0; return n > 1 ? n : 0; };
+    std::stable_sort(rows.begin(), rows.end(), [&](const FindRow& a, const FindRow& b) { return times(a) > times(b); });
 }
 std::vector<FindRow> findRows(const std::vector<Marker>& here, const float me[2]) {
     readPlaces(); std::vector<FindRow> rows; auto inRoute = [&](const FoundPlace& f) { for (const Marker& m : here) if (std::hypot(m.x - f.at.x, m.y - f.at.y) < 3) return true; return false; };
@@ -85,11 +122,12 @@ std::vector<FindRow> findRows(const std::vector<Marker>& here, const float me[2]
         if (!v.empty()) { const Marker& m = v[0].at; rows.push_back({k, findName(m.x, m.y, m.handle), m.x, m.y, std::hypot(m.x - me[0], m.y - me[1]), v[0].look, false}); continue; }
         for (const FoundPlace& f : g_find.all) if (f.kind == k) { rows.push_back({k, findName(f.at.x, f.at.y, f.at.handle), f.at.x, f.at.y, 0, f.look, true}); break; }
     }
-    return rows;
+    favouritesFirst(rows); return rows;
 }
 bool findBusy() { return g_find.since != 0; }     // the route is there, but may still change to one that is nearer by road
 // A click: the route goes to the nearest one, or past it first and then on as it was. Then the search says which one is nearest by road.
 void findPlace(int kind, bool add, const std::vector<Marker>& here, const float me[2]) {
+    if (kind < 64 && kind != g_find.last) g_chosen[kind]++;
     if (kind != g_find.last) { g_find.tried.clear(); g_find.last = kind; }
     std::vector<FoundPlace> v = nearestOf(kind, here, me); if (v.empty() || (add && here.size() > kMaxStops)) return;
     if (v.size() > kFindBest) v.resize(kFindBest);
@@ -125,7 +163,7 @@ void nearestByRoad(World& w, const float from[2]) {
     AcquireSRWLockExclusive(&g_findLock); if (g_findAsked.size() == v.size() && g_findAsked[0] == v[0]) g_findAnswer = best; ReleaseSRWLockExclusive(&g_findLock);
 }
 void lookAt(float x, float y);
-void findFrame(const std::vector<Marker>& here, bool opened) {      // takes the answer
+void findFrame(const std::vector<Marker>& here, bool opened) { if (opened) memcpy(g_chosenOrder, g_chosen, sizeof g_chosen);      // takes the answer
     if (opened) { g_find.tried.clear(); g_find.chosen.clear(); g_find.last = -1; g_find.next = 0; g_find.since = 0; }
     if (!g_find.since) return;
     AcquireSRWLockShared(&g_findLock); const int answer = g_findAnswer; const size_t before = g_findBefore; ReleaseSRWLockShared(&g_findLock); if (answer < 0 && GetTickCount64() - g_find.since < 1500) return;

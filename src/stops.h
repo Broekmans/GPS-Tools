@@ -172,7 +172,7 @@ template <class Run> bool stopClick(uint8_t* cursor, bool key, const Config& c, 
         AcquireSRWLockExclusive(&g_stopLock); for (Marker& o : g_stops) if (o.n > m.n) o.n--; ReleaseSRWLockExclusive(&g_stopLock);      // the later ones move up
         say("GpsTools: stop at %.0f, %.0f removed on the map", m.x, m.y); return true;
     }
-    float was[3], is[3]; const bool had = waypointAt(was), add = had && c.enabled && !g_base[kMissionFlag] && (key || !c.holdKey);
+    float was[3], is[3]; const bool had = waypointAt(was), add = had && c.enabled && !missionOff() && (key || !c.holdKey);
     const uint8_t* w = at<const uint8_t*>(g_base, kMarkerLists); const bool own = had && hover == at<uint32_t>(at<const uint8_t*>(w, 8), kIconHandle);
     if (add && !own && stopsNow().size() >= kMaxStops) { cursor[0xB1] = 0; run(); say("GpsTools: no more than %zu stops", kMaxStops); return true; }
     const uint32_t poi = add ? waypointPoi() : 0;

@@ -119,6 +119,10 @@ int main() {
       quick(n, h1); quick(n, h2); n.road(A, j1); n.road(j1, j2); n.road(j2, B); n.road(j1, h1); n.road(h1, h2); n.road(h2, j2); n.road(h1, k1); n.road(h2, k2); n.add(0, 0); n.add(0, 0); n.finish();
       Request w{A, B}; w.cornerCost = 13750; CHECK(R.find(n, w, r)); CHECK(R.measure(n, r).highway == 0);
       w.streetCost = 13750 * 2 / 1000.f; CHECK(R.find(n, w, r)); s = R.measure(n, r); CHECK(s.highway == 3600 && s.corners == 4); puts("  4 corners to take 3.6 km of highway: only when highways are preferred"); }
+    { Map n; uint32_t A = n.add(0, 0), B = n.add(4000, 0), j1 = n.add(200, 0), j2 = n.add(3800, 0), k1 = n.add(200, 300), k2 = n.add(3800, 300), x1 = n.add(200, -100), x2 = n.add(3800, -100);      // the straight road is the highway now
+      auto quick = [](Map& m, uint32_t j) { m.J[j].speedHalf = 0x4EB3; }; quick(n, j1); quick(n, j2); n.road(A, j1); n.road(j1, j2); n.road(j2, B); n.road(j1, k1); n.road(k1, k2); n.road(k2, j2); n.road(j1, x1); n.road(j2, x2); n.finish(); Router R; Route r;
+      Request w{A, B}; w.cornerCost = 13750; CHECK(R.find(n, w, r)); CHECK(R.measure(n, r).highway == 3600); w.streetCost = -13750 * 2 / 1000.f; CHECK(R.find(n, w, r)); CHECK(R.measure(n, r).highway == 0);
+      Map o; uint32_t a = o.add(0, 0), b = o.add(1000, 0); quick(o, a); quick(o, b); o.road(a, b); o.finish(); Request only{a, b}; only.streetCost = w.streetCost; only.cornerCost = 13750; CHECK(R.find(o, only, r)); puts("  avoiding highways: the street beside it, but the highway when there is nothing else"); }
     { puts("a length limit is kept, with the fewest corners that fit");
       Map m; uint32_t s, g; staircase(m, 8, s, g); m.finish(); uint32_t corner = m.add(-2000, 800), far = m.add(-2000, 0); m.road(s, far); m.road(far, corner); m.road(corner, g); m.finish();
       Request q{s, g}; q.cornerCost = 15000; Route r;
@@ -131,12 +135,12 @@ int main() {
         Map m; int n = 7; for (int i = 0; i < n; i++) { m.add(rng() % 1000, rng() % 1000); if (t % 4 >= 2 && i % 3) m.J[i].speedHalf = 0x4EB3; }
         for (int i = 1; i < n; i++) m.road(i, rng() % i, rng() % 4 == 0);
         for (int i = 0; i < 5; i++) { uint32_t a = rng() % n, b = rng() % n; if (a != b) m.road(a, b, rng() % 4 == 0, 50 + rng() % 1500); }
-        m.finish(); Request q{0, 1}; q.cornerCost = 4000; q.streetCost = t % 2 ? 7 : 0; uint64_t best = ~0ull;
+        m.finish(); Request q{0, 1}; q.cornerCost = 4000; q.streetCost = t % 3 == 1 ? 7 : t % 3 == 2 ? -7 : 0; uint64_t best = ~0ull;
         std::function<void(uint32_t, uint32_t, uint64_t, std::vector<char>&)> go = [&](uint32_t j, uint32_t out, uint64_t c, std::vector<char>& used) {
             if (c >= best) return; if (j == q.start && out != ~0u) { best = c; }
             for (uint32_t i = 0; i < m.J[j].edgeCount; i++) { if (i == out) continue; const Edge& e = m.E[m.J[j].firstEdge + i]; uint32_t z = e.target >> 16;
                 if (!e.lanesA || z == q.goal) continue; int k = Router::reverseEdge(m, j, e, z); if (k < 0) continue; uint32_t id = m.J[z].firstEdge + k; if (used[id]) continue;
-                used[id] = 1; go(z, k, c + e.length * 3 + (q.streetCost > 0 && !(fast(m.J[j]) && fast(m.J[z])) ? uint32_t(q.streetCost * e.length) : 0) + (out == ~0u ? 0 : uint32_t(q.cornerCost * R.corner(m, j, i, out))), used); used[id] = 0; } };
+                used[id] = 1; go(z, k, c + e.length * 3 + (q.streetCost > 0 && !(fast(m.J[j]) && fast(m.J[z])) ? uint32_t(q.streetCost * e.length) : q.streetCost < 0 && fast(m.J[j]) && fast(m.J[z]) ? uint32_t(-q.streetCost * e.length) : 0) + (out == ~0u ? 0 : uint32_t(q.cornerCost * R.corner(m, j, i, out))), used); used[id] = 0; } };
         std::vector<char> used(m.E.size()); go(q.goal, ~0u, 0, used); Route r; bool ok = R.find(m, q, r);
         CHECK(ok == (best != ~0ull)); if (ok) { solved++; CHECK(r.cost == best); CHECK(connected(m, r, 0, 1)); } }
       printf("  %d maps had a route\n", solved); }
@@ -212,7 +216,7 @@ int main() {
       printf("  400 places beside a line of 2560 points: %.2f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
       for (int i = 0; i < 300; i++) { const float x = float(rnd() % 6000), y = float(int(rnd() % 4000) - 2000); float least = 1e9f; for (size_t k = 0; k + 1 < q.size(); k++) { const float vx = q[k + 1].x - q[k].x, vy = q[k + 1].y - q[k].y, n = vx * vx + vy * vy; float t = n > 0 ? ((x - q[k].x) * vx + (y - q[k].y) * vy) / n : 0; t = std::fmax(0.f, std::fmin(1.f, t)); least = std::fmin(least, std::hypot(q[k].x + t * vx - x, q[k].y + t * vy - y)); } const float got = z.beside(x, y).off; CHECK(got >= least - 0.01f && got < least + 21); }      // against looking at all of it
       std::vector<std::vector<float>> d(5, std::vector<float>(5, 0.f)); auto set = [&](int a, int c, float m) { d[a][c] = m; }; set(0, 1, 1000); set(1, 2, 1000); set(0, 3, 900); set(3, 1, 900); set(1, 3, 500); set(3, 2, 600); set(0, 4, 700); set(4, 1, 700); set(1, 4, 800); set(4, 2, 800);      // the player, a stop, the end; two to choose from
-      Detour o = leastDetour(d, 2); CHECK(o.which == 0 && o.before == 1 && std::fabs(o.extra - 100) < 0.1f); d[1][3] = d[3][2] = 1e6f; o = leastDetour(d, 2); CHECK(o.which == 1 && o.before == 0 && std::fabs(o.extra - 400) < 0.1f); for (auto& a : d) for (float& f : a) f = 1e6f; CHECK(leastDetour({{0, 9, 12}, {9, 0, 4}, {12, 4, 0}}, 1).before == 0); CHECK(leastDetour(d, 2).which == 0 || leastDetour(d, 2).which == -1); }
+      { const std::vector<float> e = extraOf(d, 2); CHECK(e.size() == 2 && std::fabs(e[0] - 100) < 0.1f && e[1] >= 0); } Detour o = leastDetour(d, 2); CHECK(o.which == 0 && o.before == 1 && std::fabs(o.extra - 100) < 0.1f); d[1][3] = d[3][2] = 1e6f; o = leastDetour(d, 2); CHECK(o.which == 1 && o.before == 0 && std::fabs(o.extra - 400) < 0.1f); for (auto& a : d) for (float& f : a) f = 1e6f; CHECK(leastDetour({{0, 9, 12}, {9, 0, 4}, {12, 4, 0}}, 1).before == 0); CHECK(leastDetour(d, 2).which == 0 || leastDetour(d, 2).which == -1); }
     { puts("fewer road points for the same line");
       typedef Router::RoadPoint P; std::vector<P> p; auto kept = [&](size_t room, float* off = nullptr) { return Router::thin(p, room, off); };
       for (int i = 0; i < 100; i++) p.push_back({i * 10.f, 0, 0, i > 0 && i < 99, true}); float off = -1; auto k = kept(100, &off); CHECK(k.size() == 100 && off == 0);

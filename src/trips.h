@@ -3,14 +3,14 @@
 // time stands still while the game is paused. Only drives of 200 m and up are kept.
 #pragma once
 
-// Where the player is comes from scripts/gps_tools_ui.luau, 4 times a second: "x y in-a-vehicle wanted-level".
+// Where the player is comes from scripts/gps_tools_ui.luau, 4 times a second: "x y in-a-vehicle wanted-level height".
 // The plugin's own tick is not the place to ask: there the game gave a position far away (0.9.0).
-struct Player { unsigned n; uint64_t at; float pos[2]; int vehicle, wanted; } g_player;
+struct Player { unsigned n; uint64_t at; float pos[3]; int vehicle, wanted; } g_player;
 SRWLOCK g_playerLock = SRWLOCK_INIT;
 void onPlayer(void*, const Str*, const Str* json) {
     char t[100]; if (!json || !json->p || !json->n || json->n >= sizeof t) return;
     memcpy(t, json->p, json->n); t[json->n] = 0;
-    Player p{}; if (sscanf(t[0] == '"' ? t + 1 : t, "%f %f %d %d", &p.pos[0], &p.pos[1], &p.vehicle, &p.wanted) != 4 || !std::isfinite(p.pos[0]) || !std::isfinite(p.pos[1])) return;
+    Player p{}; if (sscanf(t[0] == '"' ? t + 1 : t, "%f %f %d %d %f", &p.pos[0], &p.pos[1], &p.vehicle, &p.wanted, &p.pos[2]) != 5 || !std::isfinite(p.pos[0]) || !std::isfinite(p.pos[1]) || !std::isfinite(p.pos[2])) return;
     AcquireSRWLockExclusive(&g_playerLock); p.n = g_player.n + 1; p.at = GetTickCount64(); g_player = p; ReleaseSRWLockExclusive(&g_playerLock);
 }
 
@@ -53,7 +53,7 @@ void tripTick(bool redrawing) {
     const double dt = std::fmin(double(me.at - before) / 1000, 0.5); before = me.at;
     const float* pos = me.pos; const bool vehicle = me.vehicle != 0;
     AcquireSRWLockShared(&g_cfgLock); Config cfg = g_cfg; ReleaseSRWLockShared(&g_cfgLock);
-    if (!cfg.trips || !cfg.dev) { g_trip.on = false; return; }
+    if (!cfg.trips || !cfg.dev || g_demoSkips) { g_trip.on = false; return; }
 
     // A route counts for a drive when it was made after the last look at the old situation.
     const unsigned before_ = seen; seen = g_compareCount;
@@ -62,7 +62,7 @@ void tripTick(bool redrawing) {
     NativeCall wp{}; float goal[3] = {};
     auto toGo = [&] { return std::fmin(std::hypot(pos[0] - g_trip.goal[0], pos[1] - g_trip.goal[1]), std::hypot(pos[0] - g_trip.c.to[0], pos[1] - g_trip.c.to[1])); };
 
-    if (scripted()) { stop("mission", g_trip.on ? toGo() : 0); base = seen; had = false; return; }
+    if (inMission() || scripted()) { stop("mission", g_trip.on ? toGo() : 0); base = seen; had = false; return; }
     if (g_trip.on) {                                           // first the piece driven since the last look
         Trip& t = g_trip; const double step = std::hypot(pos[0] - t.last[0], pos[1] - t.last[1]); memcpy(t.last, pos, 8);
         if (step > 150) { endTrip("jumped", toGo()); base = seen; }

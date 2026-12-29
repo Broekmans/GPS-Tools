@@ -16,7 +16,9 @@ bool nameLetter(wchar_t c) { return c >= 32 && c != 127 && c != L'"' && c != L'\
 void typeLetter(wchar_t c) { if (!nameLetter(c)) return; if (g_type.fresh) { g_type.text.clear(); g_type.fresh = false; } if (g_type.text.size() < kMostTyped) g_type.text += c; }
 void typeText(const KBDLLHOOKSTRUCT& k) {         // what the key gives in the player's own keyboard layout, accents included
     BYTE state[256] = {}; if (g_shift) state[VK_SHIFT] = 0x80; if (g_caps) state[VK_CAPITAL] = 1; if (g_altGr) state[VK_CONTROL] = state[VK_MENU] = 0x80;
-    wchar_t t[8]; HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr)); if (!layout) layout = GetKeyboardLayout(0); const int n = ToUnicodeEx(k.vkCode, k.scanCode, state, t, 8, 4, layout);      // 4: leave the keyboard's own state alone
+    wchar_t t[8]; HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr)); if (!layout) layout = GetKeyboardLayout(0);
+    { const BYTE none[256] = {}; wchar_t old[8]; for (int i = 0; i < 3 && ToUnicodeEx(VK_SPACE, MapVirtualKeyW(VK_SPACE, 0), none, old, 8, 0, layout) >= 1 && old[0] != L' '; i++) {} }      // an accent that waits in Windows, another program asked for it: it came before every letter. Our own is in g_dead
+    const int n = ToUnicodeEx(k.vkCode, k.scanCode, state, t, 8, 4, layout);      // 4: leave the keyboard's own state alone
     if (n < 0) { if (g_dead) typeLetter(g_dead); g_dead = t[0]; return; }
     if (n < 1) return;
     if (const wchar_t d = g_dead) {               // an accent before a letter
@@ -52,7 +54,7 @@ DWORD WINAPI typeThread(void*) {
     if (!hook) { AcquireSRWLockExclusive(&g_renameLock); if (g_type.state == kTypeOn) { g_type.state = kTypeOff; g_naming = g_type.route; g_nameWaits = true; } ReleaseSRWLockExclusive(&g_renameLock); hostLog(3, "GpsTools: Windows does not hand over the keys, names are typed after closing the map"); }
     while (hook && !g_typeStop) {
         MSG m; MsgWaitForMultipleObjects(0, nullptr, FALSE, 30, QS_ALLINPUT); while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
-        const uint64_t now = GetTickCount64(), map = g_mapSeen; AcquireSRWLockExclusive(&g_renameLock);
+        const uint64_t now = GetTickCount64(), map = std::max<uint64_t>(g_mapSeen, g_openSeen); AcquireSRWLockExclusive(&g_renameLock);
         if (g_type.state == kTypeOn && (now > map + 700)) { g_type.state = kTypeOff; g_naming = g_type.route; g_nameWaits = true; }      // the map was closed all the same: then the other way
         bool held = false; for (bool k : g_kept) held |= k; const bool on = g_type.state == kTypeOn; if (on) end = 0; else if (!end) end = now;
         const bool stop = !on && (!held || now - end > 1500); if (stop) g_typeThread = false; ReleaseSRWLockExclusive(&g_renameLock); if (stop) break;      // the releases of our keys are ours too

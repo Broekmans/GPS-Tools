@@ -94,12 +94,13 @@ void writeLines() {
 #include "settings.h"
 
 uint64_t g_cutsceneNative; std::atomic<bool> g_cutscene{false};
-void switchTick(); void stopListTick(); void tripTotalTick(); void nameTick();
+void switchTick(); void stopListTick(); void paceTick(); void tripTotalTick(); void summaryTick(); void robbedTick(); void parkedTick(); void nameTick();
 void arrowsTick(); void heatTick(); void tripTick(bool redrawing); int g_step;       // g_step: not 0 while the waypoint is being put back
-void driveTick();      // in drive.h
+void driveTick(); void comboTick(); void demoTick();      // in drive.h and demo.h
+void openListTick();      // openlist.h
 void onTick(void*) {
     settingsTick();
-    switchTick(); stopListTick(); tripTotalTick(); nameTick(); driveTick();
+    switchTick(); openListTick(); stopListTick(); paceTick(); tripTotalTick(); summaryTick(); robbedTick(); parkedTick(); nameTick(); demoTick(); comboTick(); driveTick();
     tripTick(g_step != 0); arrowsTick(); heatTick();
     if (g_cutsceneNative) {
         NativeCall c{}; c.size = sizeof c;
@@ -226,12 +227,14 @@ bool isGpsRequest(const uint8_t* p) {   // how the GPS task fills in its request
 }
 
 // Why the player's route must be left alone right now, or null.
+bool inMission() { return g_base[kMissionFlag] != 0; }
+bool missionOff() { return inMission() && !g_inMissions; }      // MissionUse: the player wants the mod to go on for their own route
 const char* scripted() {
-    if (g_base[kMissionFlag]) return "a mission is active";
+    const bool mission = inMission(); if (mission && !g_inMissions) return "a mission is active";
     if (g_cutscene) return "a cutscene is playing";
     const uint8_t* m = at<const uint8_t*>(g_base, kGpsManager); const uint8_t* slots = m ? at<const uint8_t*>(m, 0x30) : nullptr;
     if (!slots) return "the GPS state is unknown";
-    for (uint32_t i = 1; i < kSlots; i++) if (slots[size_t(i) * kSlotSize + kSlotType]) return "the game or a script has its own route active";
+    for (uint32_t i = 1; i < kSlots && !mission; i++) if (slots[size_t(i) * kSlotSize + kSlotType]) return "the game or a script has its own route active";
     return nullptr;
 }
 
@@ -264,6 +267,8 @@ struct Asked { bool used, own; float from[3], to[3]; const char* keep; } g_asked
 SRWLOCK g_askedLock = SRWLOCK_INIT;
 bool sameTrip(const Asked& a, const uint8_t* p) { return a.used && !memcmp(a.from, p, 12) && !memcmp(a.to, p + 0x10, 12); }
 
+// MissionRoute: the route of a mission itself gets the same treatment, but never the stops, markers or colours of the player's own.
+bool missionToo() { return g_inMissions && g_missionRoute && inMission() && !g_cutscene; }
 void note(const uint8_t* task) {
     const uint8_t* ctx = at<const uint8_t*>(task, 8); const uint8_t* holder = ctx ? at<const uint8_t*>(ctx, 0x58) : nullptr;
     const uint8_t* slot = holder ? at<const uint8_t*>(holder, 8) : nullptr;
@@ -275,19 +280,21 @@ void note(const uint8_t* task) {
     // The player's waypoint is always slot 0 and leads to a map blip; missions use the other slots.
     a.own = i == 0 && slot[kSlotType] == 4; if (g_wholeTask == task || a.own) g_wholeTask = nullptr;
     if (a.own) g_ownTask = task;
-     a.keep = a.own ? scripted() : "not the player's waypoint";
+    if (const float d = std::hypot(a.from[0] - a.to[0], a.from[1] - a.to[1]); a.own && g_dev && d < 60) say("GpsTools: the game asks for a route of %.1f m in a straight line, from %.1f, %.1f, %.1f to %.1f, %.1f, %.1f", d, a.from[0], a.from[1], a.from[2], a.to[0], a.to[1], a.to[2]);
+    if (inMission()) currentConfig();              // a setting changed in the file counts for this route already
+    a.keep = a.own ? scripted() : missionToo() ? nullptr : "not the player's waypoint";
     AcquireSRWLockExclusive(&g_askedLock); g_asked[i] = a; ReleaseSRWLockExclusive(&g_askedLock);
 }
-const char* mustKeep(const uint8_t* p) {
+const char* mustKeep(const uint8_t* p, bool& mine) {
     const char* why = "not recognised as the player's waypoint";
     AcquireSRWLockShared(&g_askedLock);
     bool own = sameTrip(g_asked[0], p) && g_asked[0].own;
     if (sameTrip(g_asked[0], p)) why = g_asked[0].keep;
     for (uint32_t i = 1; i < kSlots; i++) if (sameTrip(g_asked[i], p)) { why = g_asked[i].keep; own = false; }
     ReleaseSRWLockShared(&g_askedLock);
-    if (!why) why = scripted();          // something may have started since the request
+    if (!why) why = own ? scripted() : missionToo() ? nullptr : "a mission is active";          // something may have started since the request
     if (own) g_ownKept = why != nullptr;
-    return why;
+    mine = own; return why;
 }
 
 // Switching the mod on or off redraws the current route: the waypoint is taken away and put back in the
@@ -316,13 +323,20 @@ void putWaypoint(const float at3[3]) {
     NativeCall c{}; c.argCount = 4; for (int i = 0; i < 3; i++) memcpy(&c.args[i], &at3[i], 4);
     native(g_setWaypoint, c);
 }
+std::atomic<bool> g_demoSkips{false};              // the quick demo run puts the car further along its route: such a drive measures nothing
 #include "trips.h"
 #include "markers.h"
 #include "routecolour.h"
 #include "arrows.h"
 #include "heat.h"
+#include "twice.h"
+#include "fast.h"
 #include "drive.h"
+#include "openlist.h"
+#include "padcombo.h"
 #include "triptotal.h"
+#include "summary.h"
+#include "demo.h"
 // The popup is drawn by scripts/gps_tools_ui.luau. Texts must not contain double quotes.
 void popup(bool on, const Comparison* c, const char* note) {
     if (g_host->size < sizeof(Host) || !g_host->emit) return;
@@ -386,7 +400,7 @@ void switchTick() {
     } else if (step == 1 && now >= next) { putWaypoint(where); step = 2; tries++; next = now + 700; }
     else if (step == 2 && now >= next) {
         if (waypointActive()) {
-            step = 0; static int wrong; NativeCall c{}; float is[3] = {};
+            step = 0; g_endClose = false; static int wrong; NativeCall c{}; float is[3] = {};
             if (native(g_whereWaypoint, c)) memcpy(is, c.result, 12);
             if (!(std::hypot(is[0] - where[0], is[1] - where[1]) < 50)) {      // or the player just set another one
                 const bool last = ++wrong >= 3; if (last) g_setWaypoint = 0;      // three times running: then it does not work as it should
@@ -394,6 +408,7 @@ void switchTick() {
             } else wrong = 0;
         }
         else if (tries < 4) step = 1;
+        else if (g_endClose) step = 0;      // taken away again, we are still too close: stopsTick tries once more later
         else { step = 0; markersForget(); say("GpsTools: could not put the waypoint back at %.0f, %.0f", where[0], where[1]); }
     }
 }
@@ -489,14 +504,31 @@ const char* detour(Request rq, std::vector<Marker>& marks, bool ordered, const c
     return why;
 }
 
+// Auto drive swerves round traffic, and the game asks for the whole route again each time: a tenth of a second or more past a few stops, and that is seen.
+// The one it had is kept then, with a new beginning. Only for the same stops, the same end and the same settings, for some minutes at the most.
+struct Had { std::vector<Marker> marks; float to[2]; Config cfg; Request rq; Route route; int via; const char* note; Dir next; uint64_t at; bool ordered, hurry; uint32_t heat; };
+Had g_had;
+bool rejoined(Request rq, const std::vector<Marker>& marks, bool ordered, const float from[2], const float to[2], const Config& cfg, Route& best) {
+    const Config& c = g_had.cfg; const char* no = !g_drive ? "" : g_allNew.exchange(false) || g_had.route.steps.empty() ? "nothing to keep" : g_had.hurry != (cfg.driveHow >= 1) ? "auto drive began" : g_had.heat != uint32_t(g_heatUsed.version) ? "other wanted areas"
+        : GetTickCount64() - g_had.at > 240000 ? "too old" : g_had.ordered != ordered || g_had.marks != marks ? "other stops" : std::hypot(g_had.to[0] - to[0], g_had.to[1] - to[1]) > 1 || g_had.rq.goal != rq.goal ? "another end"
+        : c.cornerMetres != cfg.cornerMetres || c.highway != cfg.highway || c.maxDetour != cfg.maxDetour || c.maxStraight != cfg.maxStraight ? "other settings" : g_had.rq.lenient != rq.lenient ? "other rules" : nullptr;
+    if (no) { if (*no) say("GpsTools: the whole route again: %s", no); return false; }
+    static std::vector<uint8_t> via; via.assign(g_world.edgeCount, 0); static std::vector<uint8_t> on; if (!marks.empty()) { Router::connect(g_world, rq.start, rq.goal, rq.lenient, on); Router::mark(g_world, marks[0].x, marks[0].y, 40, rq.lenient, 1, on, via); rq.via = via.data(); }
+    const bool back = g_router.rejoin(g_world, rq, g_had.route, from[0], from[1], 40, 700, best), fits = back && Router::writable(best) && regionCount(best) <= kMaxRouteRegions;
+    if (!fits) say("GpsTools: the whole route again: %s", back ? "it does not fit" : g_router.notBack); return fits;
+}
+
 void reroute() {
-    const Config cfg = currentConfig();
+    Config cfg = currentConfig();
     const uint8_t* p = at<const uint8_t*>(g_base, kParams);
     static int seen; if (cfg.dump && cfg.dev && p && seen < 6 && at<uint32_t>(p, 0x28) >= 0x400) {   // which long searches the game makes
         seen++; say("GpsTools: search with max %u points, mode %u, options %02x%02x%02x, found %u, GPS: %s", at<uint32_t>(p, 0x28), at<uint32_t>(p, 0x2C), p[0x8A], p[0x8B], p[0x8C], p[0x30], isGpsRequest(p) ? "yes" : "no");
     }
+    if (p && isGpsRequest(p) && cfg.dev && (!g_haveFilter || p[0x30] != 1)) say("GpsTools: a search without a route: %.0f, %.0f to %.0f, %.0f, junction %u to %u, found %u%s", at<float>(p, 0), at<float>(p, 4), at<float>(p, 0x10), at<float>(p, 0x14), at<uint16_t>(p, 0x22), at<uint16_t>(p, 0x26), p[0x30], g_haveFilter ? "" : ", no filter");
     if (!p || !g_haveFilter || !isGpsRequest(p) || p[0x30] != 1) return;
-    if (const char* why = mustKeep(p)) { if (cfg.enabled) say("GpsTools: kept the game's route: %s", why); compared({false, false, {}, {}, why, {}, {}, 0, nullptr, false}); return; }
+    bool own = false; if (const char* why = mustKeep(p, own)) { if (cfg.enabled) say("GpsTools: kept the game's route: %s", why); compared({false, false, {}, {}, why, {}, {}, 0, nullptr, false}); return; }
+    // Fast auto drive takes the quickest way: a corner is some 8 seconds, and turning round a minute, waiting for the others and trying again. Highways count for how fast they are, a detour for the time it takes.
+    const bool hurry = own && g_drive && cfg.driveHow >= 1; if (hurry) { cfg.cornerMetres = 110; cfg.highway = 0; cfg.maxDetour = 3; cfg.maxStraight = 100; }
     memcpy(g_world.filter, g_seenFilter, sizeof g_seenFilter);
     if (!g_world.load()) return;
     static bool dumped; if (cfg.dump && cfg.dev && !dumped) { dumped = true; dumpGraph(p); }
@@ -511,7 +543,7 @@ void reroute() {
     Label* a = reinterpret_cast<Label*>(g_base + kLabels); Label* b = a + kLabelCount;
     Route game, best;
     if (!g_router.fromLabels(g_world, a, b, rq.start, rq.goal, game)) { say("GpsTools: could not read the game's route, left as it is"); return; }
-    heatRoads(cfg.enabled && cfg.heat); rq.heatCost = g_world.heat.empty() ? 0 : kHeatCost;
+    heatRoads(cfg.enabled && cfg.heat, cfg.enabled); rq.heatCost = g_world.heat.empty() ? 0 : avoidNow().empty() ? kHeatCost : kAvoidCost;
     Stats gs = g_router.measure(g_world, game), s{};
     // If the game's own route breaks the strict rules, it used the lenient ones; do the same.
     for (size_t n = 0; n < game.steps.size() && !rq.lenient; n++) {
@@ -527,13 +559,16 @@ void reroute() {
     float limit = std::fmin(gs.length * cfg.maxDetour, std::fmax(gs.length * 1.1f, straight * cfg.maxStraight)) + 200 + gs.heat * kHeatRoom;
     // Past the player's markers first, if there are any. A corner may cost as much extra as it does without them.
     int via = 0; bool ordered = false; Dir next{}; const char* note = nullptr; const float from[2] = {at<float>(p, 0), at<float>(p, 4)}, to[2] = {at<float>(p, 0x10), at<float>(p, 0x14)};
-    if (cfg.enabled) { findShortest(g_world, from, cfg.keepEnd); nearestByRoad(g_world, from); fitByRoad(g_world, from); }
-    if (cfg.enabled) { std::vector<Marker> marks = markersFor(from, to, note, ordered); if (!marks.empty()) {
+    if (cfg.enabled && own) { findShortest(g_world, from, cfg.keepEnd); nearestByRoad(g_world, from); extraByRoad(g_world); fitByRoad(g_world, from); }
+    g_router.turnRound = hurry ? 8.f : Router::kTurnRound;
+    std::vector<Marker> asked; bool again = false;
+    if (cfg.enabled && own) { std::vector<Marker> marks = markersFor(from, to, note, ordered); asked = marks; if (!marks.empty() && ordered && rejoined(rq, marks, ordered, from, to, cfg, best)) { again = true; via = g_had.via; next = g_had.next; note = g_had.note; s = g_router.measure(g_world, best); } else if (!marks.empty()) {
         g_detourUntil = GetTickCount64() + 1500; const char* no = detour(rq, marks, ordered, note, from, to, cfg, best, s); g_world.open.clear();
         if (no) { note = no; say("GpsTools: no detour via %zu %s: %s", marks.size(), ordered ? "stops" : "markers", no); } else { via = int(marks.size()); next = {marks[0].x, marks[0].y}; if (ordered) lineStops(marks); } }
         else if (note) say("GpsTools: no detour: %s", note); }
     const char* why = via ? nullptr : g_router.plan(g_world, rq, gs, uint32_t(limit), [](const Route& r) { return regionCount(r) <= kMaxRouteRegions; }, best, s);
-    bool ok = !why;
+    bool ok = !why; g_router.turnRound = Router::kTurnRound; if (ok) { s = g_router.measure(g_world, best); gs = g_router.measure(g_world, game); }
+    if (own) { g_rounds = g_router.rounds(g_world, ok ? best : game); if (ok && via && ordered && !again) g_had = {asked, {to[0], to[1]}, cfg, rq, best, via, note, next, GetTickCount64(), ordered, hurry, uint32_t(g_heatUsed.version)}; else if (!again) g_had.route.steps.clear(); }
     if (ok && cfg.enabled && !g_router.toLabels(best, a, b)) { ok = false; why = "route crosses itself"; }
     g_heatUsed.mattered = !g_world.heat.empty() && heatNear(game, ok ? best : game); if (gs.heat > 50 || (ok && s.heat > 50)) {
         auto inside = [](const float at_[2]) { bool in = false; AcquireSRWLockShared(&g_heatLock); for (const HeatArea& h : g_heat) in |= h.has(at_[0], at_[1]); ReleaseSRWLockShared(&g_heatLock); return in; }; const bool here = inside(from), there = inside(to);
@@ -541,11 +576,16 @@ void reroute() {
     }
     if (ok && via) g_wholeTask = g_ownTask.load();
     if (ok && cfg.enabled) g_ourRequest = p;
-    { bool past = false; if (ok && ordered && via) for (const Step& st : best.steps) past |= st.junction == rq.goal; g_passesEnd = past || (ok && ordered && via && Router::passes(g_world, best, to[0], to[1], 45, 150, next)); }      // also close by, before the next stop: within 40 m counts as being there
+    if (own) { bool past = false; if (ok && ordered && via && !best.steps.empty()) {      // the end on the piece of road we are on, before the first junction
+        const Junction& j = g_world.junctions[best.steps[0].junction]; const float vx = j.x - from[0], vy = j.y - from[1], l = vx * vx + vy * vy;
+        auto along = [&](float x, float y, float& off) { float t = l > 1 ? ((x - from[0]) * vx + (y - from[1]) * vy) / l : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; off = std::hypot(from[0] + t * vx - x, from[1] + t * vy - y); return t; };
+        float off, stop, left = 0; const float t = along(to[0], to[1], off), u = along(next.x, next.y, stop); for (const Step& st : best.steps) left += g_world.edges[g_world.junctions[st.junction].firstEdge + st.edge].length;
+        past = off < 45 && left > 150 && !(stop < 45 && u < t); }
+        if (ok && ordered && via) for (const Step& st : best.steps) past |= st.junction == rq.goal; g_passesEnd = past || (ok && ordered && via && Router::passes(g_world, best, to[0], to[1], 45, 150, next)); }      // also close by, before the next stop: within 40 m counts as being there
     QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&hz);
     double ms = double(t1.QuadPart - t0.QuadPart) * 1000 / double(hz.QuadPart);
-    compared({true, ok && cfg.enabled, s, gs, why, {from[0], from[1]}, {to[0], to[1]}, via, note, ordered});
-    if (ok && via) say("GpsTools: detour via %d %s%s, %.1f corners over %u m (%u highway); the game's route has %.1f over %u m, %.0f m straight (%.1f ms%s)", via, ordered ? "stop" : "marker", via == 1 ? "" : "s", s.corners, s.length, s.highway, gs.corners, gs.length, straight, ms, note ? ", others skipped" : "");
+    if (own) compared({true, ok && cfg.enabled, s, gs, why, {from[0], from[1]}, {to[0], to[1]}, via, note, ordered});
+    if (ok && via) say("GpsTools: detour via %d %s%s, %.1f corners over %u m (%u highway); the game's route has %.1f over %u m, %.0f m straight (%.1f ms%s%s)", via, ordered ? "stop" : "marker", via == 1 ? "" : "s", s.corners, s.length, s.highway, gs.corners, gs.length, straight, ms, note ? ", others skipped" : "", again ? ", only its beginning is new" : "");
     else if (ok && !cfg.enabled) say("GpsTools: switched off, the game's route has %.1f corners over %u m (%u highway); the mod's would have %.1f over %u m (%u highway) (%.1f ms)", gs.corners, gs.length, gs.highway, s.corners, s.length, s.highway, ms);
     else if (ok) say("GpsTools: %.1f corners over %u m (%u highway) instead of %.1f over %u m (%u highway), %.0f m straight (%.1f ms%s)", s.corners, s.length, s.highway, gs.corners, gs.length, gs.highway, straight, ms, rq.lenient ? ", lenient" : "");
     else say("GpsTools: kept the game's route, %.1f corners over %u m (%u highway): %s (%.1f ms%s)", gs.corners, gs.length, gs.highway, why, ms, rq.lenient ? ", lenient" : "");
@@ -578,16 +618,34 @@ void pointsHook(uint8_t* request, uint8_t* result) {
     else say("GpsTools: the route has %u road points and the game has room for %u: it stops on the way", n, room);
 }
 
+// A round trip ends where it begins. From a junction to that same one the game's search finds nothing, so it gets the next junction as the end:
+// then there is a route to put the player's stops in.
+void openLoop() {
+    uint8_t* p = at<uint8_t*>(g_base, kParams); if (!p || !isGpsRequest(p) || at<uint32_t>(p, 0x20) != at<uint32_t>(p, 0x24) || stopsNow().empty()) return;
+    bool own = false; if (!currentConfig().enabled || mustKeep(p, own) || !own || !g_world.load()) return;
+    const uint32_t from = at<uint16_t>(p, 0x22); if (from >= g_world.junctionCount) return; const Junction& j = g_world.junctions[from];
+    for (uint32_t i = 0; i < j.edgeCount; i++) {
+        const uint32_t to = g_world.edges[j.firstEdge + i].target >> 16; if (to == from || to >= g_world.junctionCount || g_world.junctions[to].edgeCount < 2) continue;
+        const uint32_t id = g_world.junctions[to].id, none = 0; memcpy(p + 0x24, &id, 4); memcpy(p + 0x70, &none, 4); say("GpsTools: the route ends where it begins, junction %u: it goes to the next one, %u", from, to); return;
+    }
+}
 void (*g_searchOriginal)();
 void searchHook() {
     bool mine = !g_busy.test_and_set();
-    if (mine) { g_haveFilter = false; g_ourRequest = nullptr; }
+    if (mine) { g_haveFilter = false; g_ourRequest = nullptr; openLoop(); }
     g_searchOriginal();
     if (mine) { reroute(); g_busy.clear(); }
 }
 bool seedHook(void* graph, void* params, void* filter) {   // only to see the filter the search built
     memcpy(g_seenFilter, filter, sizeof g_seenFilter); g_haveFilter = true;
     return reinterpret_cast<bool (*)(void*, void*, void*)>(g_base + kSeed)(graph, params, filter);
+}
+
+Nearest g_nearest; SRWLOCK g_twiceLock = SRWLOCK_INIT; alignas(32) uint8_t g_twiceSlot[kSlotCopy];
+void nearestHook(uint8_t* where, uint8_t* slot) {      // only for a waypoint of the player, past stops
+    if (slot[kSlotType] != 4 || stopsNow().empty()) { g_nearest(where, slot); return; }
+    AcquireSRWLockExclusive(&g_twiceLock); const bool twice = nearestOnce(g_nearest, where, slot, g_twiceSlot); ReleaseSRWLockExclusive(&g_twiceLock);
+    static std::atomic<uint64_t> last{0}; const uint64_t now = GetTickCount64(); if (twice && now - last.exchange(now) > 10000) say("GpsTools: the route comes past here once more later on: the line keeps what lies in between");
 }
 
 void* handOverHook(uint8_t* task) {
@@ -597,7 +655,7 @@ void* handOverHook(uint8_t* task) {
 
 const uint8_t kHandOverCode[0x18] = {0x48, 0x8D, 0x81, 0xB0, 2, 0, 0, 0x48, 0x8D, 0x91, 0x10, 2, 0, 0, 0x41, 0xB8, 4, 0, 0, 0, 0x48, 0x89, 0xC1, 0xE9};
 const uint8_t kSearchHead[8] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54};
-uint64_t g_oldHead, g_oldCall, g_oldHandOver, g_oldClear, g_oldMap, g_oldCut, g_oldEnd, g_oldPan, g_oldPoints; bool g_hooked;
+uint64_t g_oldHead, g_oldCall, g_oldHandOver, g_oldClear, g_oldMap, g_oldCut, g_oldEnd, g_oldPan, g_oldPoints, g_oldNearest; bool g_hooked;
 
 // Each patch lies inside one aligned 8-byte word, so other threads never see half of one.
 bool write8(uint8_t* p, uint64_t v) {
@@ -646,6 +704,7 @@ const char* install() {
     { const uint8_t code[45] = {0x48, 0x8B, 0x54, 0x24, 0x48, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0x48, 0x8B, 0, 0x48, 0x83, 0xC0, 0x50, 0x48, 0x39, 0xF0, 0x75, 32, 0x48, 0x89, 0xF1, 0x4C, 0x89, 0xFA, 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xD0};
       const void *own = &g_wholeTask, *call_ = reinterpret_cast<void*>(&endCut); memcpy(last, code, 45); memcpy(last + 7, &own, 8); memcpy(last + 35, &call_, 8); absJump(last + 45, g_base + kEndCutDone); absJump(last + 59, g_base + kEndCut + 6); }
     absJump(m + 432, reinterpret_cast<void*>(&pointsHook));
+    absJump(m + 448, reinterpret_cast<void*>(&nearestHook)); memcpy(m + 464, g_base + kNearest, 8); absJump(m + 472, g_base + kNearest + 8); g_nearest = reinterpret_cast<Nearest>(m + 464);
     absJump(m + 224, reinterpret_cast<void*>(&panHook)); memcpy(m + 240, kMapPanCode, 5); absJump(m + 245, g_base + kMapPan + 5);
     absJump(m + 288, reinterpret_cast<void*>(&drawHook)); memcpy(m + 304, g_base + kLineDraw, 8); absJump(m + 312, g_base + kLineDraw + 8); absJump(m + 336, reinterpret_cast<void*>(&readyHook));
     DWORD old; if (!VirtualProtect(m, 0x1000, PAGE_EXECUTE_READ, &old)) return "GpsTools: could not prepare the hook, staying off";
@@ -661,7 +720,7 @@ const char* install() {
     uint64_t v; memcpy(&v, give, 8); if (!write8(hand, v)) return "GpsTools: could not write the hook, staying off";
     memcpy(&v, site, 8); if (!write8(call, v)) { write8(hand, g_oldHandOver); return "GpsTools: could not write the hook, staying off"; }
     memcpy(&v, head, 8); if (!write8(search, v)) { write8(call, g_oldCall); write8(hand, g_oldHandOver); return "GpsTools: could not write the hook, staying off"; }
-    g_hooked = true; installLine(m); arrowsInit(); heatInit();
+    g_hooked = true; installLine(m); fastInit(); arrowsInit(); heatInit();
     uint8_t* loop = g_base + kCutLoop; gap = cut - (loop + 5);
     if (memcmp(loop, kCutLoopCode, sizeof kCutLoopCode) || gap != int32_t(gap)) hostLog(3, "GpsTools: the game builds its routes differently, one that comes back past you may miss a stop");
     else { memcpy(&g_oldCut, loop, 8); memcpy(give, loop, 8); rel = int32_t(gap); give[0] = 0xE9; memcpy(give + 1, &rel, 4); give[5] = 0x90; memcpy(&v, give, 8); if (!write8(loop, v)) g_oldCut = 0; }
@@ -671,6 +730,9 @@ const char* install() {
     uint8_t* points = g_base + kPointsCall; gap = m + 432 - (points + 5);      // only the distance changes, within one aligned word
     if (memcmp(points - 6, kPointsCallCode, 19) || memcmp(g_base + kWritePoints, kWritePointsCode, sizeof kWritePointsCode) || gap != int32_t(gap)) hostLog(3, "GpsTools: the game writes its routes differently, the line of a very long route may stop on the way");
     else { memcpy(&g_oldPoints, points - 1, 8); memcpy(give, points - 1, 8); rel = int32_t(gap); memcpy(give + 2, &rel, 4); memcpy(&v, give, 8); if (!write8(points - 1, v)) g_oldPoints = 0; }
+    uint8_t* near_ = g_base + kNearest; gap = m + 448 - (near_ + 5);
+    if (memcmp(near_, kNearestCode, sizeof kNearestCode) || gap != int32_t(gap)) hostLog(3, "GpsTools: the game follows its routes differently, one that comes past a road twice may miss stops");
+    else { memcpy(&g_oldNearest, near_, 8); memcpy(give, near_, 8); rel = int32_t(gap); give[0] = 0xE9; memcpy(give + 1, &rel, 4); give[5] = give[6] = give[7] = 0x90; memcpy(&v, give, 8); if (!write8(near_, v)) g_oldNearest = 0; }
     uint8_t* clear = g_base + kMapClear; memcpy(&rel, clear + 1, 4); gap = m + 80 - (clear + 5);       // only the distance changes, it lies in one word
     if (memcmp(clear - 7, "\x74\x4C\x4C\x89\xF1\x31\xD2\xE8", 8) || clear + 5 + rel != g_base + kClearWaypoint || gap != int32_t(gap)) {
         hostLog(3, "GpsTools: cannot see the map delete a route, markers go once the map is closed"); return nullptr;
@@ -703,7 +765,7 @@ extern "C" __declspec(dllexport) int vise_plugin_init(const Host* host, PluginIn
     if (!host || !info) return 1;
     if (host->size < 0x68 || host->major != 1 || host->minor < 5) return 2;
     g_host = host; g_listStop = false;
-    *info = {sizeof(PluginInfo), 1, 5, {"GpsTools", 8}, {"1.5.2", 5}, {"local", 5}};
+    *info = {sizeof(PluginInfo), 1, 5, {"GpsTools", 8}, {"1.7.0", 5}, {"local", 5}};
     ImageInfo img{}; img.size = sizeof img;
     if (!host->imageInfo || host->imageInfo(host->ctx, &img) || !img.base) return 3;
     g_base = reinterpret_cast<uint8_t*>(img.base);
@@ -722,13 +784,18 @@ extern "C" __declspec(dllexport) int vise_plugin_init(const Host* host, PluginIn
     { const Str event{"gps_tools:player", 16}; static uint64_t handle;
       if (host->size < sizeof(Host) || !host->listen || host->listen(host->ctx, &event, onPlayer, nullptr, &handle)) hostLog(3, "GpsTools: cannot follow the player, drives are not measured"); }
     { const Str event{"gps_tools:named", 15}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onNamed, nullptr, &handle); }
+    { const Str event{"gps_tools:pace", 14}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onPace, nullptr, &handle); }
+    { const Str event{"gps_tools:shut", 14}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onShut, nullptr, &handle); }
     { const Str event{"gps_tools:driven", 16}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onDriven, nullptr, &handle); }
+    { const Str event{"gps_tools:demoed", 16}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onDemoed, nullptr, &handle); }
+    { const Str event{"gps_tools:window", 16}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onWindow, nullptr, &handle); }
+    { const Str event{"gps_tools:spots", 15}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onSpots, nullptr, &handle); }
     uint64_t h; if (host->onTick) host->onTick(host->ctx, onTick, nullptr, &h);
-    hostLog(2, "GpsTools 1.5.2: ready");
+    hostLog(2, "GpsTools 1.7.0: ready");
     return 0;
 }
 extern "C" __declspec(dllexport) void vise_plugin_shutdown() {
-    saveIfChanged(true); removeMenuPage(); listEnd();
+    saveIfChanged(true); removeMenuPage(); listEnd(); fastTick(false);
     if (!g_hooked) return;       // the small jump page and this DLL stay loaded, in case a search is running
-    write8(g_base + kSearch, g_oldHead); write8(g_base + kSeedCall, g_oldCall); write8(g_base + kHandOver, g_oldHandOver); if (g_oldClear) write8(g_base + kMapClear + 1, g_oldClear); if (g_oldMap) write8(g_base + kMapUpdate, g_oldMap); if (g_oldCut) write8(g_base + kCutLoop, g_oldCut); if (g_oldEnd) write8(g_base + kEndCut, g_oldEnd); if (g_oldPoints) write8(g_base + kPointsCall - 1, g_oldPoints); if (g_oldPan) write8(g_base + kMapPan, g_oldPan); if (g_oldDraw) write8(g_base + kLineDraw, g_oldDraw); if (g_oldReady) write8(g_base + kLineReady - 3, g_oldReady); g_hooked = false;
+    write8(g_base + kSearch, g_oldHead); write8(g_base + kSeedCall, g_oldCall); write8(g_base + kHandOver, g_oldHandOver); if (g_oldClear) write8(g_base + kMapClear + 1, g_oldClear); if (g_oldMap) write8(g_base + kMapUpdate, g_oldMap); if (g_oldCut) write8(g_base + kCutLoop, g_oldCut); if (g_oldEnd) write8(g_base + kEndCut, g_oldEnd); if (g_oldPoints) write8(g_base + kPointsCall - 1, g_oldPoints); if (g_oldNearest) write8(g_base + kNearest, g_oldNearest); if (g_oldPan) write8(g_base + kMapPan, g_oldPan); if (g_oldDraw) write8(g_base + kLineDraw, g_oldDraw); if (g_oldReady) write8(g_base + kLineReady - 3, g_oldReady); g_hooked = false;
 }

@@ -46,3 +46,8 @@ inline Detour leastDetour(const std::vector<std::vector<float>>& d, size_t route
     for (size_t c = route + 1; c < d.size(); c++) for (size_t i = 0; i < route; i++) { const float e = d[i][c] + d[c][i + 1] - d[i][i + 1]; if (e < best.extra - 1) best = {int(c - route - 1), i, e}; }
     return best;
 }
+// For every place to choose from: the extra metres where it costs the least, -1 without a road to it.
+inline std::vector<float> extraOf(const std::vector<std::vector<float>>& d, size_t route) {
+    std::vector<float> v; for (size_t c = route + 1; c < d.size(); c++) { float best = 5e5f; for (size_t i = 0; i < route; i++) best = std::fmin(best, d[i][c] + d[c][i + 1] - d[i][i + 1]); v.push_back(best < 5e5f ? std::fmax(0.f, best) : -1); }
+    return v;
+}

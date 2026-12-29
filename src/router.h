@@ -105,7 +105,7 @@ struct Request {
     bool     bannedTurnsAreHard = false;
     bool     lenient = false;
     uint32_t cornerCost = 0;           // in the game's cost units: 150 is one second of driving
-    float    streetCost = 0;           // extra per metre that is not highway, so highways are preferred
+    float    streetCost = 0;           // extra per metre that is not highway, so highways are preferred; below 0: extra per metre that is, so they are avoided
     uint32_t lengthCost = 0;           // extra per metre of any road, to keep a route short
     float    heatCost = 0;             // extra per metre inside a wanted area
     uint32_t bannedTurnCost = 1125;    // same value as the game's cost function
@@ -137,6 +137,8 @@ inline bool fast(const Junction& j) { return !(j.flags30 & 0x8000) && j.speedHal
 class Router {
 public:
     static constexpr float kTurnRound = 1.5f;    // corners it counts for
+    float turnRound = kTurnRound;                // more when the car drives itself: that takes it half a minute
+    float dear(float c) const { return c >= kTurnRound ? turnRound : c; }
 
     static constexpr uint32_t kNone = 0xFFFFFFFF;
 
@@ -158,7 +160,7 @@ public:
     }
 
     float corner(World& w, uint32_t j, uint32_t inEdge, uint32_t outEdge) {
-        if (inEdge == outEdge) return kTurnRound;
+        if (inEdge == outEdge) return turnRound;
         if (w.junctions[j].edgeCount < 3) return 0;  // a bend in the road, not a junction
         const Edge* e = w.edges + w.junctions[j].firstEdge;
         if (fast(w.junctions[j])) {
@@ -168,10 +170,10 @@ public:
             bool in = fast(w.junctions[e[inEdge].target >> 16]), out = fast(w.junctions[e[outEdge].target >> 16]);
             if (in || out) {
                 float c = cornerWeight(farDirection(w, j, inEdge), farDirection(w, j, outEdge));
-                return c < (in && out ? 0.8f : 0.5f) ? 0 : c;      // 60 or 45 degrees
+                return c < (in && out ? 0.8f : 0.5f) ? 0 : dear(c);      // 60 or 45 degrees
             }
         }
-        return cornerWeight(w.direction(j, inEdge), w.direction(j, outEdge));
+        return dear(cornerWeight(w.direction(j, inEdge), w.direction(j, outEdge)));
     }
 
     // Where the road is 80 m further on, keeping as straight as it can.
@@ -233,10 +235,62 @@ public:
             for (uint32_t i = 0; i < jy.edgeCount; i++) {
                 // No turning round on the spot, except at a place to pass: in a dead end or, with `turns`, on an ordinary road.
                 if (i == k && !(rq.viaAll && (jy.edgeCount == 1 || ((rq.turns & rq.via[edge]) && !fast(jy))))) continue;
-                relax(w, rq, y, i, s.cost + uint32_t(rq.cornerCost * corner(w, y, i, k)), top.edge, passed);
+                float c = corner(w, y, i, k);
+                if (turnRound > kTurnRound && c > 0 && c < kTurnRound) {      // over the middle of a wide road: two bends shortly after each other are a turn round as well
+                    float far = 0;
+                    for (uint32_t id = top.edge; far < kWide;) {
+                        far += w.edges[id % w.edgeCount].length; id = st_[id].from; if (id == kNone || far >= kWide) break;
+                        const uint32_t b = st_[id].junction; if (around(w, y, i, b, id % w.edgeCount - w.junctions[b].firstEdge)) { c = turnRound; break; }
+                    }
+                }
+                relax(w, rq, y, i, s.cost + uint32_t(rq.cornerCost * c), top.edge, passed);
             }
         }
         return false;
+    }
+
+    static constexpr float kWide = 60;      // metres between the two bends at the most
+    // Into junction a from its edge `in`, and out of b by its edge `out`: is that the way back?
+    bool around(World& w, uint32_t a, uint32_t in, uint32_t b, uint32_t out) { return cornerWeight(w.direction(a, in), w.direction(b, out)) >= kTurnRound; }
+
+    // How often the route turns round.
+    int rounds(World& w, const Route& r) {
+        int n = 0;
+        for (size_t k = 0; k + 1 < r.steps.size(); k++) {
+            const uint32_t at = r.steps[k].junction, b = w.edges[w.junctions[at].firstEdge + r.steps[k].edge].target >> 16;
+            const int in = reverseEdge(w, at, w.edges[w.junctions[at].firstEdge + r.steps[k].edge], b); if (in >= 0 && corner(w, b, uint32_t(in), r.steps[k + 1].edge) >= std::min(turnRound, 1.5f)) n++;
+            else if (in >= 0 && corner(w, b, uint32_t(in), r.steps[k + 1].edge) > 0) {
+                float far = 0; for (size_t m = k + 1; m + 1 < r.steps.size(); m++) { far += w.edges[w.junctions[r.steps[m].junction].firstEdge + r.steps[m].edge].length; if (far >= kWide) break; if (around(w, b, uint32_t(in), r.steps[m + 1].junction, r.steps[m + 1].edge)) { n++; break; } }
+            }
+        }
+        return n;
+    }
+
+    // The car is a bit beside a route it had: only the way back to it is searched, `ahead` metres further on, and the rest stays as it was.
+    // Not past the first place marked in `via` with bit 0, and only when the car is within `room` metres of the route. False: search it all.
+    const char* notBack = "";      // why not
+    bool rejoin(World& w, Request rq, const Route& old, float x, float y, float room, float ahead, Route& out) {
+        size_t near = 0, stop = old.steps.size(), cut = 0; float best = 1e9f;
+        const size_t first = !old.steps.empty() && old.steps[0].junction >= w.junctionCount - 2;      // where the car was then: gone
+        for (size_t k = first; k < old.steps.size(); k++) {      // still the same roads?
+            const Step& s = old.steps[k]; if (!valid(w, s.junction) || s.edge >= w.junctions[s.junction].edgeCount) { notBack = "a crossing is gone"; return false; }
+            const uint32_t e = w.junctions[s.junction].firstEdge + s.edge, to = w.edges[e].target >> 16, was = k + 1 < old.steps.size() ? old.steps[k + 1].junction : old.goal;
+            if (to != was && to == rq.start) cut = k; else if (to != was) { notBack = "a road leads somewhere else"; return false; }      // the game cuts the road the car is on in two, with the car at the cut
+            if (stop == old.steps.size() && rq.via && (rq.via[e] & 1)) stop = k;
+        }
+        for (size_t k = first; k < stop; k++) {
+            const Junction &a = w.junctions[old.steps[k].junction], &b = w.junctions[k + 1 < old.steps.size() ? old.steps[k + 1].junction : old.goal]; const float vx = b.x - a.x, vy = b.y - a.y, l = vx * vx + vy * vy;
+            float t = l > 0 ? ((x - a.x) * vx + (y - a.y) * vy) / l : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; const float d = std::hypot(a.x + vx * t - x, a.y + vy * t - y); if (d < best) { best = d; near = k; }
+        }
+        if (best > room) { notBack = "too far from the line"; return false; }
+        float far = 0; size_t join = near; for (size_t k = near; k + 1 < stop && far < ahead; k++) { far += w.edges[w.junctions[old.steps[k].junction].firstEdge + old.steps[k].edge].length; join = k + 1; }
+        notBack = "the next stop is close"; if (far < 40 || join <= near || join <= cut || old.steps[join].junction >= w.junctionCount - 2) return false;      // the last two belong to the request
+        const Step& before = old.steps[join - 1]; const Edge& e = w.edges[w.junctions[before.junction].firstEdge + before.edge]; const int in = reverseEdge(w, before.junction, e, e.target >> 16); notBack = "no way back"; if (in < 0 || in > 255) return false;
+        const uint8_t only = uint8_t(in); rq.goal = old.steps[join].junction; rq.lastEdges = &only; rq.lastEdgeCount = 1; rq.lastEdgePenalty = 0; rq.via = nullptr; rq.viaAll = rq.turns = 0; rq.ordered = rq.passGoal = false; rq.places = nullptr;
+        if (rq.goal == rq.start || !find(w, rq, out)) return false;
+        uint32_t metres = 0; for (const Step& s : out.steps) metres += w.edges[w.junctions[s.junction].firstEdge + s.edge].length;
+        if (metres > far * 1.6f + 150) { notBack = "the way back is long"; return false; }
+        out.steps.insert(out.steps.end(), old.steps.begin() + long(join), old.steps.end()); out.goal = old.goal; return true;
     }
 
     Stats measure(World& w, const Route& r) {
@@ -259,14 +313,14 @@ public:
 
     // What find() minimises, apart from penalties for banned turns. Lower is better.
     static double score(const Stats& s, float cornerCost, float streetCost, float heatCost = 0) {
-        return s.drive + double(cornerCost) * s.corners + double(streetCost) * (s.length - s.highway) + double(heatCost) * s.heat;
+        return s.drive + double(cornerCost) * s.corners + (streetCost < 0 ? -double(streetCost) * s.highway : double(streetCost) * (s.length - s.highway)) + double(heatCost) * s.heat;
     }
 
     // The best route (see score) that is at most `limit` metres and passes `fits`. If the best one is too
     // long, metres get dearer until one fits, then a bit cheaper again to see if a better one does too.
     // Returns null and the route, or why the game's own route should stay.
     template <class Fits> const char* plan(World& w, Request rq, const Stats& game, uint32_t limit, Fits fits, Route& best, Stats& bs) {
-        const double old = score(game, float(rq.cornerCost), rq.streetCost, rq.heatCost), enough = rq.cornerCost * 0.25;
+        bool more = false; double old = score(game, float(rq.cornerCost), rq.streetCost, rq.heatCost); const double enough = rq.cornerCost * 0.25;
         double top = 0; bool have = false; const char* why = "no route found"; Route r;
         auto attempt = [&](uint32_t perMetre) {      // true when the route fits
             rq.lengthCost = perMetre;
@@ -274,18 +328,21 @@ public:
             Stats s = measure(w, r);
             if (s.length > limit) { why = "detour too long"; return false; }
             if (!fits(r)) { why = "route too long to load"; return false; }
+            if (rq.streetCost < 0 && !rq.viaAll && s.highway > game.highway + 10) { if (!have) why = "more highway than the game's route"; more = true; return true; }      // fewer corners are no reason for more of what is avoided
             double gain = old - score(s, float(rq.cornerCost), rq.streetCost, rq.heatCost);
             if (gain > 0 && gain >= enough) { if (!have || gain > top) { have = true; top = gain; best = r; bs = s; } }
             else if (!have) why = "already the best";
             return true;
         };
+        for (int again = 0; again < 2; again++) {
+        if (again) { if (!more || have) break; rq.streetCost *= 4; old = score(game, float(rq.cornerCost), rq.streetCost, rq.heatCost); }      // once more, with highways four times as dear
         if (!attempt(0)) {
             uint32_t low = 0, high = 0;
             for (uint32_t c : {10u, 30u, 90u, 270u}) {
                 if (rq.viaAll && c != 30 && c != 270) continue;          // detours take longer to search: fewer tries
                 if (attempt(c)) { high = c; break; } low = c; }
             if (high && !rq.viaAll) for (int i = 0; i < 2; i++) { uint32_t mid = (low + high) / 2; if (attempt(mid)) high = mid; else low = mid; }
-        }
+        } }
         return have ? nullptr : why;
     }
 
@@ -644,6 +701,7 @@ private:
         cost += w.cost(jz, e);
         cost += rq.lengthCost * e.length;
         if (rq.streetCost > 0 && !(fast(jx) && fast(jz))) cost += uint32_t(rq.streetCost * e.length);
+        if (rq.streetCost < 0 && fast(jx) && fast(jz)) cost += uint32_t(-rq.streetCost * e.length);
         if (rq.heatCost > 0 && !w.heat.empty()) cost += uint32_t(rq.heatCost * w.heat[jx.firstEdge + i]);
         uint32_t price = cost;
         if (z == rq.start && rq.firstEdge != 0xFF && k != rq.firstEdge) {
