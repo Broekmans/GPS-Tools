@@ -9,7 +9,7 @@
 #include <vector>
 #include "iconart.h"
 
-constexpr int kListWidth = 360, kListHead = 42, kListRow = 32, kSettingRow = 22, kFindRow = 28, kListHelp = 40, kListTabs = 48, kListAction = 36, kListEdge = 40, kListCross = 34, kListPen = 28, kPadLine = 26;      // on a screen 1080 high; cross, pen: the width of the X at the right of a row, and of the pen beside it for a saved route
+constexpr int kListWidth = 360, kListHead = 42, kListRow = 32, kSettingRow = 22, kFindRow = 28, kListHelp = 40, kListTabs = 48, kListAction = 36, kListEdge = 40, kListCross = 34, kListPen = 28, kPadLine = 26, kPadSign = 26;      // on a screen 1080 high; cross, pen: the width of the X at the right of a row, and of the pen beside it for a saved route
 enum { kViewRoute, kViewSaved, kViewSettings, kViewFind };
 constexpr int kTabOrder[4] = {kViewRoute, kViewFind, kViewSaved, kViewSettings}; constexpr float kTabWide = (kListWidth - 20) / 4.f;      // from the left
 inline float tabMiddle(int view) { int i = 0; while (kTabOrder[i] != view) i++; return 10 + (i + 0.5f) * kTabWide; }
@@ -32,6 +32,7 @@ struct ListPicture {
     std::string back; int backing = 0;            // Round trip: like `clear`
     std::string clear; int clearing = 0;          // what the button that removes the route says, in the views of the route and the finder; like `button`
     std::string say = "Shortest route", saved = "Saved", hint, help;      // what the button says, empty: no button; the middle tab; what the marked setting does
+    std::string sign;                             // below that, as long as the controller is for the window
     std::string line; bool focus = false;         // with a controller: what its buttons do, below the window; it is for the window
     float scale = 1; int px = -1, py = -1;        // the pointer
 };
@@ -143,6 +144,7 @@ inline void paintList(HDC dc, uint32_t* bits, int w, int h, const ListPicture& p
     }
     if (ideas >= 0) text("Suggested", 32, iy, kListWidth - 14, iy + kIdeaHead, 13, FW_BOLD, p.idea == -2 || p.open ? white : 0xD5D9DE, DT_LEFT);
     if (!p.line.empty()) { GdiFlush(); box(0, all, kListWidth, all + kPadLine, head); if (p.focus) box(0, all, kListWidth, all + 1.5f, pink); text(p.line, 8, all + 1, kListWidth - 8, all + kPadLine - 2, 12, FW_SEMIBOLD, p.focus ? white : grey, DT_CENTER); }
+    if (!p.sign.empty()) { GdiFlush(); const float y = all + (p.line.empty() ? 0 : kPadLine); box(0, y, kListWidth, y + kPadSign, pink); text(p.sign, 8, y + 1, kListWidth - 8, y + kPadSign - 2, 13, FW_BOLD, 0x10141A, DT_CENTER); }
     if (ideas >= 0 && !p.hint.empty()) text(p.hint, 120, iy, kListWidth - 14, iy + kIdeaHead, 12, FW_SEMIBOLD, pink, DT_RIGHT);
     for (int i = 0; i < ideas; i++) { text(p.ideas[i].name, 32, ideaTop(i), kListWidth - 90, ideaTop(i + 1), 13, FW_SEMIBOLD, white, DT_LEFT); text(p.ideas[i].far_, kListWidth - 90, ideaTop(i), kListWidth - 14, ideaTop(i + 1), 13, FW_NORMAL, i == p.idea ? white : grey, DT_RIGHT); }
     if (settings && !p.help.empty()) {

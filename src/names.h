@@ -29,7 +29,8 @@ bool g_progress;
 void namesInit() {
     // VISE puts a jump over the first 14 or 16 bytes, to answer for texts that mods have replaced; it calls the game's for all others.
     const uint8_t *find = g_base + kFindText, jump[6] = {0xFF, 0x25}; const bool hooked = !memcmp(find, jump, 6) || find[0] == 0xE9;
-    g_names = (hooked || !memcmp(find, kFindTextCode, 16)) && !memcmp(find + 16, kFindTextRest, 17) && !memcmp(g_base + kLockText, kLockTextCode, 8) && !memcmp(g_base + kUnlockText, kUnlockTextCode, 8) && !memcmp(g_base + kIsText, kIsTextCode, 8);
+    const bool restIs = !memcmp(find + 16, kFindTextRest, 9) && (find[25] == 0xE9 || !memcmp(find + 25, kFindTextRest + 9, 5)) && !memcmp(find + 30, kFindTextRest + 14, 3);      // VISE 1.2.2 leaves the start alone and has its jump there (seen in the game, 2026-12-30)
+    g_names = (hooked || !memcmp(find, kFindTextCode, 16)) && restIs && !memcmp(g_base + kLockText, kLockTextCode, 8) && !memcmp(g_base + kUnlockText, kUnlockTextCode, 8) && !memcmp(g_base + kIsText, kIsTextCode, 8);
     g_titles = !memcmp(g_base + kTitleCode, kTitleCodeIs, sizeof kTitleCodeIs) && !memcmp(g_base + kTitleStep, kTitleStepIs, sizeof kTitleStepIs);
     g_progress = !memcmp(g_base + kProgressCode, kProgressCodeIs, sizeof kProgressCodeIs) && !memcmp(g_base + kProgressStep, kProgressStepIs, sizeof kProgressStepIs) && !memcmp(g_base + kProgressPlace, kProgressPlaceIs, sizeof kProgressPlaceIs);
     g_textTables = !memcmp(g_base + kInTable, kInTableCode, sizeof kInTableCode) && !memcmp(g_base + kTablesCode, kTablesCodeIs, sizeof kTablesCodeIs); if (!g_textTables) say("GpsTools: the game keeps its tables of texts differently, the finder shows no unknown kinds of places of other mods");

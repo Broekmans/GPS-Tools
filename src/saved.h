@@ -41,9 +41,10 @@ void deleteRoute(int i) {
 
 uint32_t iconAt(const SavedPlace& at3) {          // the game's own icon at a place, 0 when it is not there (any more). Never a pin
     const uint8_t *pool = at<const uint8_t*>(g_base, kIconPool), *kinds = at<const uint8_t*>(g_base, kIconKinds); if (!g_styles || !pool || !kinds || at<uint32_t>(pool, 8) != kIconSize) return 0;
-    const uint8_t* icons = at<const uint8_t*>(pool, 0); const uint32_t n = at<uint32_t>(pool, 0xC); if (!icons || n > 20000) return 0;
+    const uint8_t *icons = at<const uint8_t*>(pool, 0), *taken = at<const uint8_t*>(pool, 0x28); const uint32_t n = at<uint32_t>(pool, 0xC); if (!icons || !taken || n > 20000) return 0;
     uint32_t best = 0; float near_ = 3;
     for (uint32_t i = 0; i < n; i++) {
+        if ((at<uint32_t>(taken, i * 4) & 0xFFFFFF) != 0xFFFFFF) continue;      // a free place: its memory may not be there at all
         const uint8_t* p = icons + size_t(i) * kIconSize; const float d = std::hypot(at<float>(p, kIconPos) - at3.x, at<float>(p, kIconPos + 4) - at3.y); if (!(d < near_)) continue;
         const uint32_t h = at<uint32_t>(p, kIconHandle), styles = at<uint32_t>(p, 0x44), *list = at<const uint32_t*>(p, 0x48); if (h >> 8 != i || iconOf(h) != p || at<uint32_t>(p, kIconSprite) == kMarkerSprite) continue;
         if (!styles || styles > 64 || !list || list[0] == at<uint32_t>(kinds, 0x118)) continue;

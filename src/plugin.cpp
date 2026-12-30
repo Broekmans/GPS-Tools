@@ -655,7 +655,7 @@ void* handOverHook(uint8_t* task) {
 
 const uint8_t kHandOverCode[0x18] = {0x48, 0x8D, 0x81, 0xB0, 2, 0, 0, 0x48, 0x8D, 0x91, 0x10, 2, 0, 0, 0x41, 0xB8, 4, 0, 0, 0, 0x48, 0x89, 0xC1, 0xE9};
 const uint8_t kSearchHead[8] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54};
-uint64_t g_oldHead, g_oldCall, g_oldHandOver, g_oldClear, g_oldMap, g_oldCut, g_oldEnd, g_oldPan, g_oldPoints, g_oldNearest; bool g_hooked;
+uint64_t g_oldHead, g_oldCall, g_oldHandOver, g_oldClear, g_oldMap, g_oldCut, g_oldEnd, g_oldPan, g_oldIconAt, g_oldPoints, g_oldNearest; bool g_hooked;
 
 // Each patch lies inside one aligned 8-byte word, so other threads never see half of one.
 bool write8(uint8_t* p, uint64_t v) {
@@ -706,6 +706,7 @@ const char* install() {
     absJump(m + 432, reinterpret_cast<void*>(&pointsHook));
     absJump(m + 448, reinterpret_cast<void*>(&nearestHook)); memcpy(m + 464, g_base + kNearest, 8); absJump(m + 472, g_base + kNearest + 8); g_nearest = reinterpret_cast<Nearest>(m + 464);
     absJump(m + 224, reinterpret_cast<void*>(&panHook)); memcpy(m + 240, kMapPanCode, 5); absJump(m + 245, g_base + kMapPan + 5);
+    absJump(m + 496, reinterpret_cast<void*>(&iconAtHook)); memcpy(m + 512, kMapIconAtCode, 6); absJump(m + 518, g_base + kMapIconAt + 6);
     absJump(m + 288, reinterpret_cast<void*>(&drawHook)); memcpy(m + 304, g_base + kLineDraw, 8); absJump(m + 312, g_base + kLineDraw + 8); absJump(m + 336, reinterpret_cast<void*>(&readyHook));
     DWORD old; if (!VirtualProtect(m, 0x1000, PAGE_EXECUTE_READ, &old)) return "GpsTools: could not prepare the hook, staying off";
     FlushInstructionCache(GetCurrentProcess(), m, 0x1000);
@@ -757,6 +758,9 @@ const char* install() {
     g_mapPan = reinterpret_cast<bool (*)(void*, const void*)>(m + 240); memcpy(&g_oldPan, pan, 8); memcpy(give, pan, 8);
     rel = int32_t(gap); give[0] = 0xE9; memcpy(give + 1, &rel, 4); memcpy(&v, give, 8); if (!write8(pan, v)) { g_oldPan = 0; g_mapPan = nullptr; }
     lookInit();
+    uint8_t* icon = g_base + kMapIconAt; gap = m + 496 - (icon + 5);
+    if (memcmp(icon, kMapIconAtCode, sizeof kMapIconAtCode) || gap != int32_t(gap)) hostLog(3, "GpsTools: the game selects its map icons differently, those behind the window show their names too");
+    else { g_mapIconAt = reinterpret_cast<void (*)(void*, void*, const float*)>(m + 512); memcpy(&g_oldIconAt, icon, 8); memcpy(give, icon, 8); rel = int32_t(gap); give[0] = 0xE9; memcpy(give + 1, &rel, 4); give[5] = 0x90; memcpy(&v, give, 8); if (!write8(icon, v)) g_oldIconAt = 0; }
     return nullptr;
 }
 } // namespace
@@ -765,7 +769,7 @@ extern "C" __declspec(dllexport) int vise_plugin_init(const Host* host, PluginIn
     if (!host || !info) return 1;
     if (host->size < 0x68 || host->major != 1 || host->minor < 5) return 2;
     g_host = host; g_listStop = false;
-    *info = {sizeof(PluginInfo), 1, 5, {"GpsTools", 8}, {"1.7.0", 5}, {"local", 5}};
+    *info = {sizeof(PluginInfo), 1, 5, {"GpsTools", 8}, {"1.7.1", 5}, {"local", 5}};
     ImageInfo img{}; img.size = sizeof img;
     if (!host->imageInfo || host->imageInfo(host->ctx, &img) || !img.base) return 3;
     g_base = reinterpret_cast<uint8_t*>(img.base);
@@ -791,11 +795,11 @@ extern "C" __declspec(dllexport) int vise_plugin_init(const Host* host, PluginIn
     { const Str event{"gps_tools:window", 16}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onWindow, nullptr, &handle); }
     { const Str event{"gps_tools:spots", 15}; static uint64_t handle; if (host->size >= sizeof(Host) && host->listen) host->listen(host->ctx, &event, onSpots, nullptr, &handle); }
     uint64_t h; if (host->onTick) host->onTick(host->ctx, onTick, nullptr, &h);
-    hostLog(2, "GpsTools 1.7.0: ready");
+    hostLog(2, "GpsTools 1.7.1: ready");
     return 0;
 }
 extern "C" __declspec(dllexport) void vise_plugin_shutdown() {
     saveIfChanged(true); removeMenuPage(); listEnd(); fastTick(false);
     if (!g_hooked) return;       // the small jump page and this DLL stay loaded, in case a search is running
-    write8(g_base + kSearch, g_oldHead); write8(g_base + kSeedCall, g_oldCall); write8(g_base + kHandOver, g_oldHandOver); if (g_oldClear) write8(g_base + kMapClear + 1, g_oldClear); if (g_oldMap) write8(g_base + kMapUpdate, g_oldMap); if (g_oldCut) write8(g_base + kCutLoop, g_oldCut); if (g_oldEnd) write8(g_base + kEndCut, g_oldEnd); if (g_oldPoints) write8(g_base + kPointsCall - 1, g_oldPoints); if (g_oldNearest) write8(g_base + kNearest, g_oldNearest); if (g_oldPan) write8(g_base + kMapPan, g_oldPan); if (g_oldDraw) write8(g_base + kLineDraw, g_oldDraw); if (g_oldReady) write8(g_base + kLineReady - 3, g_oldReady); g_hooked = false;
+    write8(g_base + kSearch, g_oldHead); write8(g_base + kSeedCall, g_oldCall); write8(g_base + kHandOver, g_oldHandOver); if (g_oldClear) write8(g_base + kMapClear + 1, g_oldClear); if (g_oldMap) write8(g_base + kMapUpdate, g_oldMap); if (g_oldCut) write8(g_base + kCutLoop, g_oldCut); if (g_oldEnd) write8(g_base + kEndCut, g_oldEnd); if (g_oldPoints) write8(g_base + kPointsCall - 1, g_oldPoints); if (g_oldNearest) write8(g_base + kNearest, g_oldNearest); if (g_oldPan) write8(g_base + kMapPan, g_oldPan); if (g_oldIconAt) write8(g_base + kMapIconAt, g_oldIconAt); if (g_oldDraw) write8(g_base + kLineDraw, g_oldDraw); if (g_oldReady) write8(g_base + kLineReady - 3, g_oldReady); g_hooked = false;
 }

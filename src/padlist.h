@@ -2,6 +2,7 @@
 // our own goes from button to button and presses there, so all that a click does works the same. Included by maplist.h only.
 #pragma once
 constexpr uint64_t kPadHold = 400;                // ms
+constexpr uint64_t kPadMoving = 120;              // ms: the stick was pushed for so long already when it was pressed in: the player is moving the map, and then a hold is not for the window (a player could not move the map any more, 2026-12-30)
 struct Place { int spot, part; float x0, y0, x1, y1; };
 // Everything in the window that can be clicked, found by looking at the window itself, so it is right for every view. pad: a setting is one place, and no pen: typing a name takes a keyboard.
 std::vector<Place> listPlaces(const MapList& l, bool pad) {
@@ -32,24 +33,26 @@ int placeNext(const std::vector<Place>& all, int from, int dir, float& column) {
 }
 // Once per frame of the open map, before the mouse is looked at.
 void padListFrame() {
-    static uint32_t was; static uint64_t frame, used, since, again; static bool fired, inside, rest; static int spot, part, dir, held; static float column; static POINT cursor;
+    static uint32_t was; static uint64_t frame, used, since, again; static uint64_t pushed; static bool fired, inside, rest, moving; static int spot, part, dir, held; static float column; static POINT cursor;
     PadUi& u = g_padUi; const uint64_t now = GetTickCount64(); HWND w; const bool front = gameInFront(w), fresh_ = now - frame > 500; frame = now;
     AcquireSRWLockShared(&g_cfgLock); const int chosen = g_cfg.padMap; ReleaseSRWLockShared(&g_cfgLock); static int button; if (const int b = chosen > 0 ? kPadFirst[chosen - 1] : -1; b != button) { if (!(was >> (button < 0 ? 31 : button) & 1)) { button = b; since = 0; } } g_padWindow = button; const uint32_t bit = button < 0 ? 0 : 1u << button;      // another one counts once the old one is up
-    const PadState in = front ? padState() : PadState{}; if (fresh_) { was = in.buttons; since = 0; u.focus = u.down = u.seen = false; }      // what was held when the map opened means nothing here
+    const PadState in = front ? padState() : PadState{}; if (fresh_) { was = in.buttons; since = pushed = 0; u.focus = u.down = u.seen = false; }      // what was held when the map opened means nothing here
     uint32_t fresh = in.buttons & ~was; const uint32_t gone = was & ~in.buttons; was = in.buttons; u.ps = in.ps;
     AcquireSRWLockShared(&g_listLock); MapList l = g_list; ReleaseSRWLockShared(&g_listLock); const bool shown = l.shown && now - l.shown < 250 && !openList(), touched = in.buttons || std::hypot(in.x, in.y) > 0.4f;
     if (fresh_ && shown && l.guide >= 0 && g_padLast && in.there && padTaken()) { u.seen = true; used = now; }      // the map was opened with it
+    if (std::hypot(in.x, in.y) <= 0.4f) pushed = 0; else if (!pushed) pushed = now;
     if (touched) { used = now; if (shown && !u.seen && padTaken()) u.seen = true; }
     POINT at; if (GetCursorPos(&at)) { const int far_ = std::abs(at.x - cursor.x) + std::abs(at.y - cursor.y); if (fresh_) cursor = at; else if ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) || far_ > 12) { cursor = at; if (now - used > 500) u.seen = u.focus = false; } }      // the mouse: that one now. The game puts the pointer somewhere itself as well
     if (!shown || !front) u.focus = false;
-    const bool guide = l.guide >= 0, woke = guide && !u.focus; if (guide) { u.focus = shown && front && u.seen; since = 0; }      // the tutorial has the controller right away
+    const bool guide = l.guide >= 0, woke = guide && !u.focus; if (guide) { u.focus = shown && front && u.seen; since = 0; }      // the tutorial has A and B right away
     else if (shown && u.seen) {
         g_padStickHide = now + 400;               // until it is clear which press it is
-        if (fresh & bit) { since = now; fired = false; inside = u.focus; }
-        if (since && !fired && now - since >= kPadHold && in.buttons & bit) { fired = true; rest = false; u.focus = !u.focus; u.down = false; spot = 0; part = 0; dir = 0; column = 160; fresh = 0; say("GpsTools: the controller is for %s", u.focus ? "the window" : "the map"); }
-        if (gone & bit) { if (since && !fired && !inside) g_padPulse = now + 100; since = 0; }
+        if (fresh & bit) { since = now; fired = false; inside = u.focus; moving = !inside && button == 7 && pushed && now - pushed >= kPadMoving; }      // out of the window it always works
+        if (since && !fired && !moving && now - since >= kPadHold && in.buttons & bit) { fired = true; rest = false; u.focus = !u.focus; u.down = false; spot = 0; part = 0; dir = 0; column = 160; fresh = 0; say("GpsTools: the controller is for %s", u.focus ? "the window" : "the map"); }
+        if (gone & bit) { if (since && !fired && !inside && now - since < kPadHold) g_padPulse = now + 100; since = 0; }
     } else { since = 0; }
-    static bool had; const bool ours = u.focus; if (ours || (had && in.buttons)) { g_padHide = now + 400; had = true; } else if (had) { had = false; g_padHide = 0; }      // after the window until everything is let go, or the last press would still do something
+    static bool hadSteps; if (u.focus && guide) { g_padSteps = now + 400; hadSteps = true; } else if (hadSteps && in.buttons & 3) g_padSteps = now + 400; else if (hadSteps) { hadSteps = false; g_padSteps = 0; }      // the same for its two buttons
+    static bool had; const bool ours = u.focus && !guide; if (ours || (had && in.buttons)) { g_padHide = now + 400; had = true; } else if (had) { had = false; g_padHide = 0; }      // after the window until everything is let go, or the last press would still do something
     if (!u.focus) { u.down = false; return; }
     const bool a = in.buttons & 1, b = fresh >> 1 & 1;
     if (l.typing >= 0) { if (b || (fresh & 1)) typeCommit(); u.down = false; return; }
@@ -85,6 +88,8 @@ void padListFrame() {
     }
     spot = all[i].spot; part = all[i].part; if (fresh & 1) held = spot; u.down = a && (u.down || (fresh & 1)); to((all[i].x0 + all[i].x1) / 2, (all[i].y0 + all[i].y1) / 2);
 }
+// Below that, as long as the controller is for the window: that the map does not move now, and the way back.
+std::string padSign(const MapList& l) { const PadUi u = g_padUi; return !u.focus || l.typing >= 0 || l.drag >= 0 ? "" : std::string("Controller is in this window     ") + (u.ps ? "Circle" : "B") + ": back to the map"; }
 // The line below the window: what the buttons do now.
 std::string padLine(const MapList& l, int marked, bool cross, char kind) {
     const PadUi u = g_padUi; if (!u.seen) return "";
@@ -93,5 +98,5 @@ std::string padLine(const MapList& l, int marked, bool cross, char kind) {
     if (l.typing >= 0) return yes + "keep the name";
     if (l.drag >= 0) return "Up, down: move" + gap + no + "put back";
     const std::string does = marked < 0 ? "choose" : l.view == kViewRoute ? cross ? "remove" : l.rows.size() > 1 ? "show, hold: move" : "show" : l.view == kViewSaved ? cross ? "delete" : "load" : "choose";
-    return (l.view == kViewSettings && (kind == 'n' || kind == 'c') ? "Left, right: change" : yes + does) + gap + no + "map" + gap + tabs;
+    return (l.view == kViewSettings && (kind == 'n' || kind == 'c') ? "Left, right: change" : yes + does) + gap + tabs;      // the way back to the map is below it
 }

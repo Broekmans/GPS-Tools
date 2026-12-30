@@ -7,7 +7,7 @@ constexpr WORD kXButton[kPadButtons] = {0x1000, 0x2000, 0x4000, 0x8000, 0x20, 0,
 struct PadState { uint32_t buttons = 0; float x = 0, y = 0; bool there = false, ps = false; };      // the left stick from -1 to 1, down and right are positive; ps: a PlayStation controller
 struct XPad { DWORD packet; WORD buttons; BYTE lt, rt; SHORT lx, ly, rx, ry; };
 using XGet = DWORD (WINAPI*)(DWORD, XPad*);
-std::atomic<uint64_t> g_padHide{0}, g_padStickHide{0}, g_padPulse{0}, g_padArm{0}, g_padPulseA{0};      // until when: everything is hidden, the button for the window on the map is, it is pressed after all; the second one for auto drive is (padcombo.h), it is pressed after all
+std::atomic<uint64_t> g_padHide{0}, g_padStickHide{0}, g_padPulse{0}, g_padArm{0}, g_padPulseA{0}, g_padSteps{0};      // until when: everything is hidden, the button for the window on the map is, it is pressed after all; the second one for auto drive is (padcombo.h), it is pressed after all
 std::atomic<bool (*)(void*, int)> g_sdlButton{nullptr}; std::atomic<int16_t (*)(void*, int)> g_sdlAxis{nullptr}; std::atomic<XGet> g_gameX{nullptr};      // what the game would have asked
 
 // All controllers together, now. An Xbox one straight from Windows, others from SDL: one way only. Not the ones a program makes up from the keyboard and the mouse.
@@ -50,9 +50,11 @@ PadState padState() {
 std::atomic<bool> g_padLast{false};               // the controller was used last, not the keyboard
 std::atomic<int> g_padWindow{7}, g_padSecond{0};      // which button is meant by the first two and the last two of those above; -1: none
 bool padHidden() { return GetTickCount64() < g_padHide; }
-uint32_t padNow() { return padHidden() ? 0 : padState().buttons; }      // for everything but the window: what the game sees
+bool padSteps() { return GetTickCount64() < g_padSteps; }      // the tutorial has A and B, the rest stays with the game: the stick moves the map
+uint32_t padNow() { return padHidden() ? 0 : padState().buttons & ~(padSteps() ? 3u : 0u); }      // for everything but the window: what the game sees
 
 bool padSays(int b, bool down) {                  // what the game hears of a button
+    if (b < 2 && padSteps()) return false;
     const uint64_t now = GetTickCount64(); if (b == g_padWindow && now < g_padStickHide) return now < g_padPulse;
     return b == g_padSecond ? now < g_padPulseA || (down && now >= g_padArm) : down;
 }
@@ -93,5 +95,5 @@ int padTaken() {                                  // how many ways to the contro
     if (slots[2] && padSwap(g_padSlots[2], slots[2], reinterpret_cast<uintptr_t>(&gameXOurs), was)) { g_gameX = reinterpret_cast<XGet>(was); g_padSlots[2].at->store(g_padSlots[2].ours); done++; }
     say("GpsTools: a controller, %d of 3 ways to it can be kept from the game", done); return done;
 }
-void padGiveBack() { g_padHide = g_padStickHide = g_padArm = 0; for (PadSlot& s : g_padSlots) if (s.at) { uintptr_t ours = s.ours; s.at->compare_exchange_strong(ours, s.was); } }      // not when someone else came after us
+void padGiveBack() { g_padHide = g_padStickHide = g_padArm = g_padSteps = 0; for (PadSlot& s : g_padSlots) if (s.at) { uintptr_t ours = s.ours; s.at->compare_exchange_strong(ours, s.was); } }      // not when someone else came after us
 struct PadUi { bool focus = false, down = false, seen = false, ps = false; POINT mouse{}; } g_padUi;      // written by the map's update; focus: the controller is for the window; seen: the last thing used was the controller

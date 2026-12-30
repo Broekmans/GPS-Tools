@@ -123,7 +123,7 @@ Both of these are off by default:
 ## Settings
 Open the map and choose **Settings** in the route window, or go to **Insert > Extensions & Custom Menus > GPS Tools**. Everything is also in `plugins/GpsTools.ini`, with an explanation for each setting. The page in the VISE menu needs `vise-menu`; the settings on the map work without it. Changes apply without restarting the game.
 
-**Tutorial:** the first time you open the map, four short steps show how the mod works, with the keys and the buttons of a controller. You can skip it. See it again with **Show tutorial** at the bottom of the settings.
+**Tutorial:** the first time you open the map, five short steps show how the mod works, with the keys, the buttons of a controller and the driving styles. You can skip it. See it again with **Show tutorial** at the bottom of the settings.
 
 ## Privacy
 The mod has no code to connect to the internet. It saves only your settings and the routes you choose to save. While you type a name for a route, it reads your keyboard for that name only, so that the game does not react to the keys.

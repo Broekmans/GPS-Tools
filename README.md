@@ -5,6 +5,8 @@
 ### [Download the latest version](https://github.com/Broekmans/GPS-Tools/releases/latest) · [Install](#install) · [Full guide](docs/GUIDE.md)
 
 > **The big update is here: GPS Tools 1.7.** Routes made for you, round trips, full controller support and a new auto drive. [See everything that is new](https://github.com/Broekmans/GPS-Tools/releases/tag/v1.7.0)
+>
+> **1.7.1** fixes missing place names with newer VISE versions, dragging the map after using a controller, and a possible crash. [What changed](https://github.com/Broekmans/GPS-Tools/releases/tag/v1.7.1)
 
 ## Many stops, one trip
 **Not possible in the stock game**, which gives you one waypoint. Here you get up to 8 stops and a destination.
@@ -64,12 +66,12 @@ Turn on **Live choices** under Dev mode, and see what auto drive sees and why it
 |---|---|
 | ![Saved routes](docs/images/saved.gif)<br>**Saved routes**: load a whole trip with one click | ![Routes made for you](docs/images/suggested.gif)<br>**Routes made for you**: a robbery run, gym and food, or a surprise |
 | ![Round trip](docs/images/roundtrip.gif)<br>**Round trip**: one click and your route brings you back | ![Keyboard or controller](docs/images/controller.gif)<br>**Keyboard or controller**: both do everything, also in the map window |
-| ![Your own keys](docs/images/keys.gif)<br>**Your own keys**: change every key and button | ![Short tutorial](docs/images/tutorial.gif)<br>**Short tutorial**: four steps the first time you open the map |
+| ![Your own keys](docs/images/keys.gif)<br>**Your own keys**: change every key and button | ![Short tutorial](docs/images/tutorial.gif)<br>**Short tutorial**: a few steps the first time you open the map |
 
 Plus undo, arrival time and a trip summary, places to avoid, back to your car, and settings for nearly everything, right on the map. All of it is in the [full guide](docs/GUIDE.md).
 
 ## Install
-You need game build **1.0.2.1** and the **VISE** mod loader (tested with 0.9.8), with its script plugin `vise-luau` and the `scripts/lib` folder that come with it.
+You need game build **1.0.2.1** and the **VISE** mod loader (tested with 0.9.8 and 1.2.2), with its script plugin `vise-luau` and the `scripts/lib` folder that come with it.
 
 1. Close the game.
 2. [Download the zip](https://github.com/Broekmans/GPS-Tools/releases/latest).

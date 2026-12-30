@@ -143,3 +143,10 @@ The demo run and the random test drives (only in a build with `-DGPS_TEST`, see 
 - **Dev mode and the script**: `street.log` in the script writes nothing without Dev mode, the same as `say` in the plugin. `test/test_popup.luau` checks that no place ends up in the log.
 - **No damage** while the script drives: `SET_ENTITY_INVINCIBLE` on the car and the driver, taken back when it stops, and left alone when another mod had set it already.
 - **Live choices** (`LiveChoices`, needs `DevMode`; `scripts/gps_tools_live.luau`): the plugin emits `gps_tools:live` every half second while fast auto drive is on; that script then asks for `gps_tools:mind`, about seven messages a second, and draws them. A file of its own because VISE takes no script over 256 KB; without it only this view is missing. The scripts in the download have their comments and indentation taken out for the same reason; the full ones are here.
+
+## Since 1.7.1
+
+- **Texts of the game with VISE 1.2.2** (`namesInit` in `src/names.h`): VISE has its own jump at +0x19 of the game's text function (`0x37580D0`) now, no longer at the start. Both are recognised.
+- **Icons behind the window** (`iconAtHook` in `src/maplist.h`): on every frame the game asks which icon lies under the cursor of the map (`0x2324D50`). With the mouse on the window the answer is none, so the icon behind it is not selected and gets no name or card. Not when the controller has the window.
+- **Free places in the icon pool** (`src/find.h`, `src/saved.h`): the memory of a place that is not taken may not be there. The table at +0x28 is checked first.
+- **Dragging the map**: the tutorial only keeps A and B from the game, the sticks stay with it, and a drag that begins on the tutorial moves the map.

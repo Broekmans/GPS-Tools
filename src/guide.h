@@ -1,18 +1,19 @@
-// The short tutorial: four steps in a window of its own, in the middle of the open map. By itself only the first time the map opens with the mod on, and with the button in the settings.
+// The short tutorial: five steps in a window of its own, in the middle of the open map. By itself only the first time the map opens with the mod on, and with the button in the settings.
 // Only GDI and no game in here, so a test can draw it too.
 #pragma once
 #include "listpaint.h"
-constexpr int kGuideWide = 400, kGuideHigh = 316, kGuideSteps = 4, kGuideEdge = 16, kGuideButton = 96, kGuideRow = 268;      // on a screen 1080 high
+constexpr int kGuideWide = 400, kGuideHigh = 316, kGuideSteps = 5, kGuideEdge = 16, kGuideButton = 96, kGuideRow = 268;      // on a screen 1080 high
 constexpr float kGuideLarge = 1.15f;
-struct GuideInfo { int step = 0; bool pad = false, ps = false, hold = false; std::string stop, drive, first, second, window; };      // pad: the controller is what is used now. hold: a stop takes the stop key; drive: the key for auto drive; first, second: its buttons on a controller; window: the button for the window on the map. Empty: none
+struct GuideInfo { int style = 2, step = 0; bool pad = false, ps = false, hold = false; std::string stop, drive, first, second, window; };      // pad: the controller is what is used now. hold: a stop takes the stop key; drive: the key for auto drive; first, second: its buttons on a controller; window: the button for the window on the map. Empty: none. style: how auto drive drives now, 0 Calm, 1 Fast, 2 Yeet
 struct GuidePicture { GuideInfo is; int next = 0, prev = 0; float scale = 1; int px = -1, py = -1; };      // the buttons: 1 the pointer is on it, 2 held down
 struct GuideText { std::string title, body; };
 inline GuideText guideText(const GuideInfo& g) {      // always for the keyboard and mouse and for a controller, whatever is used now
     const std::string press = g.ps ? "Cross" : "A";
     switch (g.step) {
         case 0: return {"Click the map, or press " + press, !g.hold ? "The first time sets your route. Every next time adds a stop." : g.stop.empty() ? "The first time sets your route. Keep the button pressed to add a stop." : "The first time sets your route. To add a stop: hold " + g.stop + " and click, or keep " + press + " pressed."};
-        case 1: return {"Find what you need", g.window.empty() ? "Find has shops, gas stations and more near you. Suggested has ready-made routes." : "Shops and gas stations near you, and ready-made routes. Controller: hold " + g.window + " to use the window on the map."};
+        case 1: return {"Find what you need", g.window.empty() ? "Find has shops, gas stations and more near you. Suggested has ready-made routes." : "Shops and gas stations near you, and ready-made routes. Controller: hold " + g.window + " to use or leave the map window."};
         case 2: return {"Sit back", g.drive.empty() && g.first.empty() ? "The button Auto drive, in the window on the map, lets the car drive your route." : "Start and stop auto drive at any time while you drive."};
+        case 3: return {"Driving styles", "The marked style is on now. You can change it in Settings, under Auto drive."};
         default: return {"Make it yours", "Change keys, buttons, colours and the route style in Settings. You can open this tutorial there again."};
     }
 }
@@ -79,6 +80,12 @@ inline void paintGuide(HDC dc, uint32_t* bits, int w, int h, const GuidePicture&
         if (key && pad) rounded(x0 + 12, mid, x1 - 12, mid + 1, 0, line);
         if (pad) { name("Controller"); const float a = cap(p.is.first, 0, 0, size, false), b = cap(p.is.second, 0, 0, size, false), x = x1 - 20 - b; cap(p.is.second, x + b / 2, y, size, true); cap(p.is.first, x - gap - a / 2, y, size, true); const float c = x - gap / 2; stroke(c - 4, y, c + 4, y, 1.1f, grey); stroke(c, y - 4, c, y + 4, 1.1f, grey); }
         if (!key && !pad) { rounded(200 - 61, mid - 18, 200 + 61, mid + 18, 6, pink); text("Auto drive", 200 - 61, mid - 18, 200 + 61, mid + 16, 16, FW_BOLD, dark, DT_CENTER); }
+    } else if (p.is.step == 3) {
+        const char* names[3] = {"Yeet", "Fast", "Calm"}; const char* how[3] = {"Takes every gap, may bump into things", "Hurries, but keeps more room", "The game's own driving"};
+        for (int i = 0; i < 3; i++) {
+            const float y = y0 + 6 + i * 36, m = y + 18; const bool on = p.is.style == 2 - i; if (on) { rounded(x0, y, x1, y + 36, 0, light); rounded(x0, y, x0 + 3, y + 36, 0, pink); } else if (i && p.is.style != 3 - i) rounded(x0 + 12, y, x1 - 12, y + 1, 0, line);
+            stroke(x0 + 22, m, x0 + 22, m, 7, on ? pink : 0x525C69); stroke(x0 + 22, m, x0 + 22, m, on ? 3 : 5.5f, on ? dark : head); text(names[i], x0 + 40, y, x0 + 100, y + 35, 14, FW_BOLD, white, DT_LEFT); text(how[i], x0 + 96, y, x1 - 14, y + 35, 13, FW_NORMAL, on ? white : grey, DT_RIGHT);
+        }
     } else {
         auto row = [&](int i, const char* name) { const float y = y0 + 6 + i * 36; if (i) rounded(x0 + 12, y, x1 - 12, y + 1, 0, line); text(name, x0 + 16, y, 260, y + 35, 14, FW_SEMIBOLD, white, DT_LEFT); return y + 18; };
         const float m = row(0, "Your keys and buttons"); { float x = x1 - 18; if (!p.is.first.empty()) { const std::string t = p.is.first + " + " + p.is.second; const float a = cap(t, 0, 0, 13, false); cap(t, x - a / 2, m, 13, true); x -= a + 8; } if (!p.is.drive.empty()) { const float a = cap(p.is.drive, 0, 0, 13, false); cap(p.is.drive, x - a / 2, m, 13, true); } }

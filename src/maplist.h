@@ -56,14 +56,14 @@ float routeScale(const MapList& l) { return float(l.game.bottom - l.game.top) / 
 void guideStep(MapList& l, int by) { l.guide += by; if (l.guide >= kGuideSteps || l.guide < 0) l.guide = -1; }
 float listScale(const MapList& l) {               // the settings fit on the screen with every category open
     if (l.guide >= 0) return float(l.game.bottom - l.game.top) / 1080 * kGuideLarge;
-    static const int all = listHeight(settingRows(~0u).size(), true, kViewSettings); const float most = 1080.f / (all + (g_padUi.seen ? kPadLine : 0));
+    static const int all = listHeight(settingRows(~0u).size(), true, kViewSettings); const float most = 1080.f / (all + (g_padUi.seen ? kPadLine + kPadSign : 0));
     return l.view == kViewSettings && l.size > most ? routeScale(l) / l.size * most : routeScale(l);
 }
 RECT listRect(const MapList& l) {
     if (l.guide >= 0) { const float s = listScale(l); const int w = int(kGuideWide * s), h = int(kGuideHigh * s), x = (l.game.left + l.game.right - w) / 2, y = (l.game.top + l.game.bottom - h) / 2; return {x, y, x + w, y + h}; }      // in the middle
     const float s = listScale(l), s0 = routeScale(l); const int w = int(kListWidth * s), w0 = int(kListWidth * s0), h = int((listHeight(listRows(l), hasButton(l), l.view) + ideasHeight(ideaRows(l))) * s), base = int(listHeight(l.rows.size(), !l.rows.empty()) * s0), e = int(kListEdge * s0 / l.size);
     const int left = l.x < 0 ? l.game.left + e : l.game.left + int(std::lround((l.game.right - l.game.left - w0) * l.x / 100)), low = l.y < 0 ? l.game.bottom - e : l.game.top + base + int(std::lround((l.game.bottom - l.game.top - base) * l.y / 100));
-    const int room = g_padUi.seen ? int(kPadLine * s) : 0;      // for the line with the buttons
+    const int room = g_padUi.seen ? int((kPadLine + kPadSign) * s) : 0;      // for the lines with the buttons
     const int top = std::max(int(l.game.top), (l.view == kViewSettings || l.view == kViewFind) && l.hang >= 0 ? std::min(int(l.game.top) + l.hang, int(l.game.bottom) - room - h) : std::min(low, int(l.game.bottom) - room) - h);      // the place is that of the route's view; the others have the same bottom, so the tabs stay under the mouse
     return {left, top, left + w, top + h};
 }
@@ -80,6 +80,7 @@ bool gameInFront(HWND& w) { DWORD front = 0; w = GetForegroundWindow(); GetWindo
 void typeCommit();      // in typing.h
 #include "padlist.h"
 // Looks at the mouse. True while a press that began on the list lasts, and shortly after: the map must not see it.
+std::atomic<bool> g_listThrough{false};           // the press is on the tutorial, beside its buttons: no click on the map, but the map can be dragged by it
 bool listMouse() {
     static uint64_t away; HWND w; const uint64_t now = GetTickCount64(); const bool front = gameInFront(w), pad = g_padUi.focus, down = front && (pad ? g_padUi.down : openList() ? g_openDown.load() : (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0); if (!front) away = now; const bool wakes = away && now - away < 400;      // the click that gives the game the focus back does nothing in the list
     AcquireSRWLockExclusive(&g_listLock); MapList& l = g_list; GetCursorPos(&l.mouse); if (pad) l.mouse = g_padUi.mouse;
@@ -93,7 +94,7 @@ bool listMouse() {
         l.row = real && (l.view == kViewSaved || l.view == kViewFind) && spot >= 0 && !cross ? spot : -1; l.pen = penAt(l);
         l.drag = l.mine && l.view == kViewRoute && g_mapPan && l.rows.size() > 1 && spot >= 0 && !cross ? spot : -1; l.away = false;
     }
-    if (down && !l.down) l.shut = l.mine && !wakes && shutAt(l);
+    if (down && !l.down) { l.shut = l.mine && !wakes && shutAt(l); g_listThrough = l.mine && !wakes && l.guide >= 0 && spot == kOnNothing; }
     if (l.drag >= 0 && down && listRow(l) != l.drag) l.away = true;
     if (!down && l.down) {
         if (l.shut && shown && shutAt(l)) g_shutAsked = true;
@@ -133,11 +134,21 @@ bool listMouse() {
     }
     if (!down || !shown) l.moving = l.sizing = false;
     if (!shown) { l.drag = l.cross = l.row = l.setting = -1; l.pressed = 0; }
-    l.down = down; const bool hold = l.mine && (down || now - l.up < 300); if (!hold) l.mine = false;
+    l.down = down; const bool hold = l.mine && (down || now - l.up < 300); if (!hold) l.mine = g_listThrough = false;
     ReleaseSRWLockExclusive(&g_listLock); return hold;
 }
+// Which icon lies under the cursor of the open map. The game asks it on every frame, also when our window is in between: then the answer is none, the game's own way.
+// Otherwise the icon below the window is selected: the game shows its name there, and other mods their card, half behind the window.
+constexpr uint32_t kMapIconAt = 0x2324D50;        // void(map cursor, {icon, handle, kind}, where on the screen, 0 to 1)
+const uint8_t kMapIconAtCode[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x18};
+void (*g_mapIconAt)(void*, void*, const float*);
+bool behindList(const float* spot) {              // both the mouse and the game's cursor: with a controller that one is somewhere else
+    AcquireSRWLockShared(&g_listLock); const MapList& l = g_list; const RECT r = listRect(l); const POINT at = {LONG(l.game.left + spot[0] * (l.game.right - l.game.left)), LONG(l.game.top + spot[1] * (l.game.bottom - l.game.top))}; POINT m{};
+    const bool is = l.shown && GetTickCount64() - l.shown < 250 && !g_padUi.focus && GetCursorPos(&m) && PtInRect(&r, m) && PtInRect(&r, at); ReleaseSRWLockShared(&g_listLock); return is;
+}
+void iconAtHook(void* cursor, void* out, const float* spot) { if (behindList(spot)) memset(out, 0, 16); else g_mapIconAt(cursor, out, spot); }
 void lookAt(float x, float y); void lookEnd();
-bool panHook(void* map, const void* by) { if (listMouse()) return false; lookEnd(); return g_mapPan(map, by); }      // the player moves the map: that wins
+bool panHook(void* map, const void* by) { if (listMouse() && !g_listThrough) return false; lookEnd(); return g_mapPan(map, by); }      // the player moves the map: that wins
 
 template <class T> std::vector<T> movedRow(std::vector<T> v, int from, int to) {
     if (from < 0 || to < 0 || from >= int(v.size()) || to >= int(v.size())) return v;
@@ -255,10 +266,10 @@ DWORD WINAPI listThread(void*) {
         };
         if (l.guide >= 0) {
             GuidePicture g; g.scale = listScale(l); bool no; const int on = listAt(l, no); auto lit = [&](int b) { return on != b ? 0 : l.pressed == b ? 2 : l.down ? 0 : 1; }; g.next = lit(kOnNext); g.prev = lit(kOnPrev);
-            GuideInfo& i = g.is; i.step = l.guide; i.pad = g_padUi.focus; i.ps = g_padPs; AcquireSRWLockShared(&g_cfgLock); const int key = driveKeyOf(g_cfg), stop = g_cfg.stopKey, both = g_cfg.padDrive, win = g_cfg.padMap; i.hold = g_cfg.holdKey; ReleaseSRWLockShared(&g_cfgLock);
+            GuideInfo& i = g.is; i.step = l.guide; i.pad = g_padUi.focus; i.ps = g_padPs; AcquireSRWLockShared(&g_cfgLock); const int key = driveKeyOf(g_cfg), stop = g_cfg.stopKey, both = g_cfg.padDrive, win = g_cfg.padMap; i.hold = g_cfg.holdKey; i.style = g_cfg.driveHow; ReleaseSRWLockShared(&g_cfgLock);
             if (stop) i.stop = keyName(stop); if (win > 0) i.window = padFirstName(win - 1, i.ps); if (key) i.drive = keyName(key); if (both > 0) { i.first = padFirstName((both - 1) / 4, i.ps); i.second = padWithName((both - 1) % 4, i.ps); }
             if (!i.pad && PtInRect(&r, l.mouse)) { g.px = l.mouse.x - r.left; g.py = l.mouse.y - r.top; }
-            std::string key_ = "guide"; for (int v : {int(r.left), int(r.top), width, height, i.step, int(i.pad), int(i.ps), int(i.hold), g.next, g.prev, g.px, g.py}) key_ += "," + std::to_string(v);
+            std::string key_ = "guide"; for (int v : {int(r.left), int(r.top), width, height, i.step, i.style, int(i.pad), int(i.ps), int(i.hold), g.next, g.prev, g.px, g.py}) key_ += "," + std::to_string(v);
             if (!put(height, key_ + i.stop + "|" + i.drive + "|" + i.first + "|" + i.second + "|" + i.window, [&] { paintGuide(dc, bits, width, height, g); })) { Sleep(100); continue; }
             placeOverGame(w, game, front); visible = true; Sleep(front ? 12 : 30); continue;
         }
@@ -293,7 +304,7 @@ DWORD WINAPI listThread(void*) {
             if (l.known) q.far_ = farText(std::hypot(k.x - l.me[0], k.y - l.me[1]));
             key += "|" + q.name + q.far_ + (q.ring ? "o" : ".") + std::to_string(q.colour) + "," + std::to_string(q.look.sprite) + "," + std::to_string(q.look.paint) + "," + std::to_string(q.look.back); p.rows.push_back(q);
         }
-        p.focus = g_padUi.focus; p.line = padLine(l, p.marked, p.cross, l.view == kViewSettings && p.marked >= 0 && p.marked < int(p.rows.size()) ? p.rows[p.marked].kind : 0); key += "~" + std::to_string(p.focus) + p.line; const int tall = height + (p.line.empty() ? 0 : int(kPadLine * p.scale));
+        p.focus = g_padUi.focus; p.line = padLine(l, p.marked, p.cross, l.view == kViewSettings && p.marked >= 0 && p.marked < int(p.rows.size()) ? p.rows[p.marked].kind : 0); p.sign = padSign(l); key += "~" + std::to_string(p.focus) + p.line + p.sign; const int tall = height + int(((p.line.empty() ? 0 : kPadLine) + (p.sign.empty() ? 0 : kPadSign)) * p.scale);
         if (!put(tall, key, [&] { paintList(dc, bits, width, tall, p); })) { Sleep(100); continue; }
         placeOverGame(w, game, front); visible = true;
         Sleep(front ? 12 : 30);

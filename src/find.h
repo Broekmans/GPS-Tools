@@ -22,21 +22,22 @@ bool addedByMod(const uint8_t* icon, uint32_t handle) {
     const uint64_t key = uint64_t(picture) << 32 | name; for (auto& k : known) if (k.first == key) return k.second;      // both: a mission can have the name of a shop
     const int own = inGameTexts(name); if (own < 0) return false;      // not known now, asked again next time
     const bool is = !own && !titleOf(name) && !progressTitle(name) && gameText(picture).compare(0, 12, "Mission Blip"); known.push_back({key, is});
-    if (is) say("GpsTools: the place at %.0f, %.0f was added by a mod, picture %08X", at<float>(icon, kIconPos), at<float>(icon, kIconPos + 4), picture);
     return is;
 }
 void readPlaces() {                               // twice a second, while the finder is open
     const uint64_t now = GetTickCount64(); if (now < g_find.next) return;
     g_find.next = now + 500; g_find.all.clear();
     const uint8_t* pool = at<const uint8_t*>(g_base, kIconPool); if (!g_styles || !pool || at<uint32_t>(pool, 8) != kIconSize) return;
-    const uint8_t* icons = at<const uint8_t*>(pool, 0); const uint32_t n = at<uint32_t>(pool, 0xC); if (!icons || n > 20000) return;
+    const uint8_t *icons = at<const uint8_t*>(pool, 0), *taken = at<const uint8_t*>(pool, 0x28); const uint32_t n = at<uint32_t>(pool, 0xC); if (!icons || !taken || n > 20000) return; int added = 0; static bool told;
     for (uint32_t i = 0; i < n; i++) {
+        if ((at<uint32_t>(taken, i * 4) & 0xFFFFFF) != 0xFFFFFF) continue;      // a free place: its memory may not be there at all
         const uint8_t* p = icons + size_t(i) * kIconSize; int kind = kindOf(at<uint32_t>(p, kIconPicture));
         const uint32_t h = at<uint32_t>(p, kIconHandle), styles = at<uint32_t>(p, 0x44); const float x = at<float>(p, kIconPos), y = at<float>(p, kIconPos + 4);
         if (h >> 8 != i || iconOf(h) != p || !at<uint32_t>(p, kIconSprite) || !styles || styles > 64 || hasStyle(p, kHidden) || !std::isfinite(x) || !std::isfinite(y) || std::hypot(x, y) < 1) continue;      // without a sprite, at 0, 0: the game's example of that kind
-        if (kind < 0) { if (!addedByMod(p, h)) continue; kind = int(kPlaceKinds.size()) - 1; }
+        if (kind < 0) { if (!addedByMod(p, h)) continue; added++; kind = int(kPlaceKinds.size()) - 1; }
         g_find.all.push_back({kind, {h, x, y, true, at<float>(p, kIconPos + 8), 0}, {at<uint32_t>(p, kIconPicture), at<uint32_t>(p, kIconPaint) & 0xFFFFFF, at<uint32_t>(p, kIconPaint + 4) & 0xFFFFFF}});
     }
+    if (added && !told) { told = true; say("GpsTools: %d icons on the map were added by other mods", added); }      // once: there can be thousands
 }
 // Along the route: how far every place is beside the line. That is the game's own route line; when there is none, on foot or while it is made, straight from stop to stop.
 void placesBeside(const std::vector<Marker>& here, const float me[2]) {
